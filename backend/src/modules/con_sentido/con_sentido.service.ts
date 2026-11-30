@@ -3,7 +3,9 @@ import { AppError, Errors } from "../../shared/utils/app-error";
 import { descomponerPorAreaYMetodo } from "../../shared/utils/area-pago";
 import { descomponerPago, PagoInput } from "../../shared/utils/pago-mixto";
 import * as cajaService from "../general/caja/caja.service";
+import { consultarStockEcommerce } from "../integracion_ecommerce/consulta";
 import { encolarDeltaStock, programarEnvio } from "../integracion_ecommerce/salida";
+import { claveItem } from "../integracion_ecommerce/tipos";
 import * as migaoRepo from "../migao/migao.repository";
 import * as migaoService from "../migao/migao.service";
 import * as repo from "./con_sentido.repository";
@@ -20,6 +22,36 @@ import {
 
 export async function listarProductos() {
   return repo.listProductos();
+}
+
+/**
+ * Compara el stock de cada producto sincronizado contra el que responda el
+ * e-commerce en ese momento (botón "Comparar con el e-commerce" de
+ * Inventario) — a diferencia del aviso automático de cada venta (que una vez
+ * el POS llega a 0 deja de avisar, ver deltaEcommerce), esto SÍ detecta un
+ * desajuste ya existente, sin esperar a la próxima venta. Solo mira: no
+ * corrige nada (para eso, con_sentido.productos.patch con `stock`).
+ */
+export async function compararStockEcommerce() {
+  const sincronizados = await repo.listProductosSincronizados();
+  const remoto = await consultarStockEcommerce();
+  const stockPorClave = new Map(remoto.map((item) => [claveItem(item.productId, item.variantId), item.stock]));
+
+  const diferencias: {
+    id: string;
+    nombre: string;
+    sku: string | null;
+    stockPos: number;
+    stockEcommerce: number | null;
+  }[] = [];
+  for (const p of sincronizados) {
+    const clave = claveItem(p.ecommerce_product_id, p.ecommerce_variant_id);
+    const stockEcommerce = stockPorClave.get(clave) ?? null;
+    if (stockEcommerce !== p.stock) {
+      diferencias.push({ id: p.id, nombre: p.nombre, sku: p.sku, stockPos: p.stock, stockEcommerce });
+    }
+  }
+  return { revisados: sincronizados.length, diferencias };
 }
 
 export async function crearProducto(input: CrearProductoConSentidoInput) {

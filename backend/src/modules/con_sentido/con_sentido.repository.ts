@@ -101,6 +101,24 @@ export async function listProductos() {
   return result.rows.map(normalizarProducto);
 }
 
+/** Productos sincronizados con el e-commerce (con su identidad allá), para
+ *  comparar el stock del POS contra el que responda el e-commerce — ver
+ *  con_sentido.service.ts::compararStockEcommerce. A diferencia de
+ *  listProductos, trae ecommerce_product_id/variant_id crudos (SELECT_PRODUCTO
+ *  solo expone el booleano `sincronizado`). */
+export async function listProductosSincronizados() {
+  const result = await pool.query(
+    `SELECT p.id, p.nombre, p.sku, p.ecommerce_product_id, p.ecommerce_variant_id,
+            COALESCE(ip.cantidad_actual, 0) AS stock
+       FROM productos p
+       JOIN modulos m ON m.id = p.modulo_id
+       LEFT JOIN inventario_productos ip ON ip.producto_id = p.id
+      WHERE m.slug = 'con_sentido' AND p.activo = true AND p.ecommerce_item_key IS NOT NULL
+      ORDER BY p.nombre ASC`,
+  );
+  return result.rows.map((fila) => ({ ...fila, stock: Number(fila.stock) }));
+}
+
 /** Busca la categoría por nombre o la crea si no existe — así el formulario
  *  puede seguir mandando un nombre de categoría en texto libre (como ya
  *  hacía) sin que el usuario tenga que administrar un catálogo aparte. */

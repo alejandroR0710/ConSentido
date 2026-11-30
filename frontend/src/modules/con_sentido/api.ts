@@ -143,6 +143,15 @@ export const conSentidoApi = {
     }>,
   ) => apiFetch<ProductoConSentido>(`/con-sentido/productos/${id}`, { method: "PATCH", body: input }),
 
+  // Pull a demanda contra el e-commerce (botón "Comparar con el e-commerce"
+  // de Inventario) — distinto al aviso automático de cada venta, este SÍ
+  // detecta un desajuste ya existente sin esperar la próxima venta.
+  compararStockEcommerce: () =>
+    apiFetch<{
+      revisados: number;
+      diferencias: { id: string; nombre: string; sku: string | null; stockPos: number; stockEcommerce: number | null }[];
+    }>("/con-sentido/productos/comparar-ecommerce"),
+
   listarClientes: () => apiFetch<ClienteConSentido[]>("/con-sentido/clientes"),
   crearCliente: (input: { nombre: string; telefono?: string; email?: string }) =>
     apiFetch<ClienteConSentido>("/con-sentido/clientes", { method: "POST", body: input }),

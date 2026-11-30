@@ -15,6 +15,11 @@ export async function listarProductosController(_req: Request, res: Response) {
   return ok(res, productos);
 }
 
+export async function compararStockEcommerceController(_req: Request, res: Response) {
+  const resultado = await service.compararStockEcommerce();
+  return ok(res, resultado);
+}
+
 export async function crearProductoController(req: Request, res: Response) {
   const data = crearProductoConSentidoSchema.parse(req.body);
   const producto = await service.crearProducto(data);

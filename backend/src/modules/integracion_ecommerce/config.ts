@@ -14,3 +14,15 @@ export function configSincronizacion(): { url: string; clave: string } | null {
 export function sincronizacionActiva(): boolean {
   return configSincronizacion() !== null;
 }
+
+// Consulta a demanda del stock del e-commerce (ver integracion_ecommerce/consulta.ts,
+// botón "Comparar con el e-commerce" de Inventario) — endpoint NUEVO y distinto
+// a ECOMMERCE_SYNC_URL (ese solo recibe avisos, no responde el catálogo
+// completo); mismo secreto compartido que la sincronización normal.
+//   ECOMMERCE_STOCK_URL  endpoint del e-commerce que devuelve el stock de
+//                        todo su catálogo (GET, responde { items: [...] })
+export function configConsultaStock(): { url: string; clave: string } | null {
+  const url = process.env.ECOMMERCE_STOCK_URL?.trim();
+  const clave = process.env.ECOMMERCE_SYNC_KEY?.trim();
+  return url && clave ? { url, clave } : null;
+}

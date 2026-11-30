@@ -4,6 +4,7 @@ import { requirePermission } from "../../shared/middlewares/rbac.middleware";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
   actualizarAreaCategoriaController,
+  compararStockEcommerceController,
   crearClienteController,
   crearProductoController,
   editarProductoController,
@@ -22,6 +23,13 @@ export const conSentidoRouter = Router();
 conSentidoRouter.use(authMiddleware);
 
 conSentidoRouter.get("/productos", requirePermission("con_sentido.productos.ver"), asyncHandler(listarProductosController));
+// Pull a demanda contra el e-commerce (ver integracion_ecommerce/consulta.ts)
+// — antes de /productos/:id para que "comparar-ecommerce" no se confunda con un id.
+conSentidoRouter.get(
+  "/productos/comparar-ecommerce",
+  requirePermission("con_sentido.productos.ver"),
+  asyncHandler(compararStockEcommerceController),
+);
 conSentidoRouter.post("/productos", requirePermission("con_sentido.productos.crear"), asyncHandler(crearProductoController));
 conSentidoRouter.patch(
   "/productos/:id",

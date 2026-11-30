@@ -6,6 +6,7 @@ import { tieneAccesoTotal } from "../../../shared/auth/roles";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { conSentidoApi, type ProductoConSentido } from "../api";
 import { CategoriasAreaPanel } from "../components/CategoriasAreaPanel";
+import { CompararStockEcommercePanel } from "../components/CompararStockEcommercePanel";
 
 export function InventarioConSentidoPage() {
   const { usuario } = useAuth();
@@ -45,7 +46,12 @@ export function InventarioConSentidoPage() {
         </Link>
       </div>
 
-      {tieneAccesoTotal(usuario?.rol) && <CategoriasAreaPanel />}
+      {tieneAccesoTotal(usuario?.rol) && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <CategoriasAreaPanel />
+          <CompararStockEcommercePanel />
+        </div>
+      )}
 
       {/* El catálogo de Con Sentido viene del e-commerce (ver
           backend/src/modules/integracion_ecommerce): los productos se crean y

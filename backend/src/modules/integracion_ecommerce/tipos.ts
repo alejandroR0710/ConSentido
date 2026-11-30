@@ -106,3 +106,13 @@ export interface DeltaStockPos {
 export function claveItem(productId: string, variantId: string | null): string {
   return `${productId}:${variantId ?? ""}`;
 }
+
+// Respuesta del endpoint de consulta de stock del e-commerce (pull a demanda,
+// no un aviso encolado — ver integracion_ecommerce/consulta.ts). Mismo ítem
+// (productId, variantId) que el resto del contrato.
+export interface StockEcommerceItem {
+  productId: string;
+  variantId: string | null;
+  sku: string;
+  stock: number;
+}

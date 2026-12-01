@@ -110,7 +110,7 @@ export async function crearMesaTaller(params: { numero: string; capacidad: numbe
 export async function listOrdenesAbiertas() {
   const result = await pool.query(
     `SELECT o.id, o.estado, o.created_at, o.comensal_numero, o.numero_personas, o.mesa_id, o.nombre,
-            m.numero AS mesa_numero, m.piso AS mesa_piso, c.nombre AS cliente_nombre,
+            m.numero AS mesa_numero, m.piso AS mesa_piso, m.es_taller AS mesa_es_taller, c.nombre AS cliente_nombre,
             u.nombre AS mesero_nombre,
             COALESCE(SUM(oi.cantidad * oi.precio_unitario), 0) AS total,
             -- Solo se MUESTRA cuando estado='pagando' (ver frontend) — se
@@ -139,7 +139,7 @@ export async function listOrdenesAbiertas() {
        LEFT JOIN usuarios u ON u.id = o.mesero_id
        LEFT JOIN orden_items oi ON oi.orden_id = o.id AND oi.estado != 'cancelado'
       WHERE o.estado NOT IN ('cerrada', 'cancelada')
-      GROUP BY o.id, o.estado, o.created_at, o.comensal_numero, o.numero_personas, o.mesa_id, o.nombre, m.numero, m.piso, c.nombre, u.nombre
+      GROUP BY o.id, o.estado, o.created_at, o.comensal_numero, o.numero_personas, o.mesa_id, o.nombre, m.numero, m.piso, m.es_taller, c.nombre, u.nombre
       ORDER BY o.created_at ASC`,
   );
   return result.rows;

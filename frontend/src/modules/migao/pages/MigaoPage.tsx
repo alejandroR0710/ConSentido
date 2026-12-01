@@ -935,6 +935,13 @@ export function MigaoPage() {
 
   const ordenActual = ordenes.find((o) => o.id === ordenSeleccionadaId);
   const mostrarCobro = ordenSeleccionadaId !== null;
+  // Las órdenes de una mesa de Talleres nunca deben poder cobrarse por el
+  // flujo normal de Migao (cerrarOrden/pagarItems) — ese dinero ya se cobró
+  // aparte por Caja y se cierra con cerrarOrdenSinCobro desde el módulo
+  // talleres. Se filtran acá (en vez de en el fetch) porque ordenes también
+  // alimenta ordenActual arriba, que no necesita este filtro: nunca se
+  // selecciona una orden que no esté en esta lista.
+  const ordenesVisibles = ordenes.filter((o) => !o.mesa_es_taller);
 
   return (
     <div className="flex flex-col gap-6">
@@ -970,7 +977,7 @@ export function MigaoPage() {
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-medium text-brand-green-700 dark:text-brand-vanilla">
-              Órdenes abiertas {ordenes.length > 0 && <span className="text-brand-ink/50">({ordenes.length})</span>}
+              Órdenes abiertas {ordenesVisibles.length > 0 && <span className="text-brand-ink/50">({ordenesVisibles.length})</span>}
             </h2>
             <div className="flex rounded-lg border border-brand-vanilla-dark p-1 dark:border-brand-green-700">
               {(["lista", "plano"] as const).map((v) => (
@@ -1005,8 +1012,8 @@ export function MigaoPage() {
                   </h3>
                   <FloorPlanCanvas
                     mesas={combinarMesasConOrdenes(
-                      mesasLayout.filter((m) => m.piso === area.valor && m.activo),
-                      ordenes,
+                      mesasLayout.filter((m) => m.piso === area.valor && m.activo && !m.es_taller),
+                      ordenesVisibles,
                     )}
                     modo="ver"
                     onSeleccionar={(_mesa, orden) => orden && seleccionarOrden(orden.id)}
@@ -1014,13 +1021,13 @@ export function MigaoPage() {
                 </div>
               ))}
             </div>
-          ) : ordenes.length === 0 ? (
+          ) : ordenesVisibles.length === 0 ? (
             <p className="rounded-lg border border-brand-vanilla-dark p-8 text-center text-brand-ink/60 dark:border-brand-green-700">
               No hay órdenes abiertas.
             </p>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {ordenes.map((o) => {
+              {ordenesVisibles.map((o) => {
                 const estadoCocina = estadoAgregadoOrden(o.id, itemsActivos);
                 const area = areaDeMesa(o.mesa_piso);
                 return (

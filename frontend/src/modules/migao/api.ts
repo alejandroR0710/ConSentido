@@ -9,6 +9,10 @@ export interface OrdenResumen {
   mesa_id: number | null;
   mesa_numero: string | null;
   mesa_piso: number | null;
+  // Mesa de una reserva de Talleres — null si la orden no tiene mesa.
+  // MigaoPage la usa para que el cobro normal (cerrarOrden/pagarItems) nunca
+  // quede expuesto para una mesa de taller (ver cerrarOrdenSinCobro).
+  mesa_es_taller: boolean | null;
   // Etiqueta libre de la cuenta (ej. "Cumpleaños de Juan"), editable desde
   // "cambiar mesa" — distinto de cliente_nombre (cliente real reutilizable).
   nombre: string | null;

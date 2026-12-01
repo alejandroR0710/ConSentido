@@ -107,6 +107,15 @@ export async function crearMesaTaller(params: { numero: string; capacidad: numbe
   return result.rows[0];
 }
 
+/** Solo lo necesario para la guarda del lado del servidor de "no cobrar la
+ *  mesa de un taller por el cobro normal de Migao" (ver
+ *  migao.service.ts::rechazarSiMesaDeTaller) — no trae la mesa completa
+ *  porque ninguno de esos cobros la necesita para nada más. */
+export async function esMesaDeTaller(mesaId: number, executor: Executor = pool): Promise<boolean> {
+  const result = await executor.query(`SELECT es_taller FROM mesas WHERE id = $1`, [mesaId]);
+  return result.rowCount ? Boolean(result.rows[0].es_taller) : false;
+}
+
 export async function listOrdenesAbiertas() {
   const result = await pool.query(
     `SELECT o.id, o.estado, o.created_at, o.comensal_numero, o.numero_personas, o.mesa_id, o.nombre,

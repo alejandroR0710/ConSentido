@@ -918,6 +918,25 @@ export async function obtenerDetalleOrden(ordenId: string) {
 }
 
 /**
+ * Guarda del lado del SERVIDOR (no solo visual) contra cobrar la mesa de un
+ * taller por cualquiera de los caminos normales de cobro de Migao
+ * (cerrarOrden, pagarItems, cerrarCobroAdministrativo, iniciarCobro,
+ * registrarAbono) — esa plata ya entró aparte por Caja (anticipo + saldo) y
+ * esa orden se cierra con cerrarOrdenSinCobro desde el módulo `talleres`.
+ * Cierra el hueco sin importar qué camino de la UI llegue hasta acá (hoy
+ * MigaoPage vía ?orden=<id> desde el aviso de turno; cualquier otro mañana):
+ * el filtro de es_taller en MeseroPage/EditorMesasPage/MigaoPage es solo una
+ * red de seguridad visual, esta es la que de verdad importa. */
+async function rechazarSiMesaDeTaller(mesaId: number | null, executor: Pool | PoolClient) {
+  if (mesaId === null) return;
+  if (await repo.esMesaDeTaller(mesaId, executor)) {
+    throw Errors.conflict(
+      "Esta es la mesa de un taller — no se cobra desde aquí. Se cierra desde el módulo de Talleres.",
+    );
+  }
+}
+
+/**
  * Cierra la mesa/orden y cobra. La ruta concede el permiso 'migao.ordenes.cerrar'
  * a Cajero/Root/Super Root (ver rbac.middleware) — el método "administrativo"
  * dentro de este mismo flujo se restringe aparte, solo a Root/Super Root.
@@ -933,6 +952,7 @@ export async function cerrarOrden(ordenId: string, input: CerrarOrdenInput, usua
     if (!orden) throw Errors.notFound("Orden no encontrada");
     if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada");
     if (orden.estado === "cancelada") throw Errors.conflict("Esta orden fue cancelada");
+    await rechazarSiMesaDeTaller(orden.mesa_id, client);
     // Mismo criterio que pagarItems: si ya hay un cobro con partes en marcha
     // (motor de iniciarCobro/registrarAbono — posiblemente con un carrito de
     // tienda vinculado, ver hallazgo C1 de la revisión final), el cobro
@@ -1224,6 +1244,7 @@ export async function pagarItems(ordenId: string, input: PagarItemsInput, usuari
     if (!orden) throw Errors.notFound("Orden no encontrada");
     if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada");
     if (orden.estado === "cancelada") throw Errors.conflict("Esta orden fue cancelada");
+    await rechazarSiMesaDeTaller(orden.mesa_id, client);
     if (await repo.existeCobroDivididoAbierto(ordenId)) {
       throw Errors.conflict("Esta cuenta ya se está cobrando con cuenta dividida/pago parcial — no se puede combinar");
     }
@@ -1487,6 +1508,7 @@ export async function iniciarCobro(ordenId: string, input: IniciarCobroInput, us
     if (!orden) throw Errors.notFound("Orden no encontrada");
     if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada");
     if (orden.estado === "cancelada") throw Errors.conflict("Esta orden fue cancelada");
+    await rechazarSiMesaDeTaller(orden.mesa_id, client);
 
     // Alguien pudo haber iniciado el cobro justo antes, entre el check de
     // arriba (sin lock) y este punto (con lock de la orden) — se reconfirma
@@ -1589,6 +1611,7 @@ export async function registrarAbono(parteId: string, input: RegistrarAbonoInput
     if (!orden) throw Errors.notFound("Orden no encontrada");
     if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada");
     if (orden.estado === "cancelada") throw Errors.conflict("Esta orden fue cancelada");
+    await rechazarSiMesaDeTaller(orden.mesa_id, client);
 
     const pagadoResult = await client.query(`SELECT COALESCE(SUM(monto), 0) AS pagado FROM pagos WHERE parte_id = $1`, [
       parteId,
@@ -1884,6 +1907,7 @@ export async function cerrarCobroAdministrativo(
     if (!orden) throw Errors.notFound("Orden no encontrada");
     if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada");
     if (orden.estado === "cancelada") throw Errors.conflict("Esta orden fue cancelada");
+    await rechazarSiMesaDeTaller(orden.mesa_id, client);
 
     const partesResult = await client.query(
       `SELECT cp.id, cp.indice, cp.monto_debido, cp.venta_id,

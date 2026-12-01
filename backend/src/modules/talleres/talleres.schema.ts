@@ -3,10 +3,13 @@ import { referenciaBancoSchema } from "../../shared/utils/pago-mixto";
 
 // "mixto" no es un método real en la base (ver shared/utils/pago-mixto.ts): es
 // una comodidad de UI que se descompone en 1-2 movimientos ya puros al guardar
-// el ingreso en Caja (ver talleres.service.ts::crearReserva). `referenciaBanco`
-// se exige del lado del servicio (cajaService.registrarIngreso) solo cuando
-// de verdad hay algo por banco — mismo patrón que con_sentido.schema.ts::registrarVentaSchema.
-const abonoSchema = z.union([
+// el ingreso en Caja (ver talleres.service.ts::crearReserva/cobrarSaldo).
+// `referenciaBanco` se exige del lado del servicio (cajaService.registrarIngreso)
+// solo cuando de verdad hay algo por banco — mismo patrón que
+// con_sentido.schema.ts::registrarVentaSchema. Compartido entre el abono
+// inicial (crearReservaSchema) y el cobro del saldo final (cobrarSaldoSchema):
+// mismo shape de pago, ambas ramas necesitan ...referenciaBancoSchema.
+export const pagoSchema = z.union([
   z.object({
     metodoPago: z.enum(["efectivo", "banco"]),
     monto: z.number().positive(),
@@ -25,6 +28,8 @@ const abonoSchema = z.union([
     }),
 ]);
 
+export type PagoInput = z.infer<typeof pagoSchema>;
+
 export const crearReservaSchema = z
   .object({
     fecha: z.string().trim().min(1), // "YYYY-MM-DD"
@@ -35,11 +40,18 @@ export const crearReservaSchema = z
     descripcion: z.string().trim().max(2000).optional(),
     montoTotal: z.number().positive(),
     participantes: z.array(z.string().trim().min(1).max(150)).default([]),
-    abono: abonoSchema,
+    abono: pagoSchema,
   })
   .refine((v) => v.horaFin > v.horaInicio, { message: "horaFin debe ser mayor que horaInicio", path: ["horaFin"] });
 
 export type CrearReservaInput = z.infer<typeof crearReservaSchema>;
+
+// Mismo shape que la parte `abono` de crearReservaSchema (ver pagoSchema) —
+// cobrarSaldo (Tarea 5) valida el monto contra el saldo pendiente real del
+// lado del servicio (talleres.service.ts::obtenerReserva), no aquí.
+export const cobrarSaldoSchema = pagoSchema;
+
+export type CobrarSaldoInput = z.infer<typeof cobrarSaldoSchema>;
 
 const FECHA_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 

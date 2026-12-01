@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { created, ok } from "../../shared/utils/response";
-import { crearReservaSchema, listarReservasQuerySchema } from "./talleres.schema";
+import { cobrarSaldoSchema, crearReservaSchema, listarReservasQuerySchema } from "./talleres.schema";
 import * as service from "./talleres.service";
 
 export async function crearReservaController(req: Request, res: Response) {
@@ -19,4 +19,10 @@ export async function listarReservasController(req: Request, res: Response) {
 export async function obtenerReservaController(req: Request, res: Response) {
   const reserva = await service.obtenerReserva(req.params.id);
   return ok(res, reserva);
+}
+
+export async function cobrarSaldoController(req: Request, res: Response) {
+  const data = cobrarSaldoSchema.parse(req.body);
+  await service.cobrarSaldo(req.params.id, data, req.auth!.usuarioId);
+  return ok(res, { ok: true });
 }

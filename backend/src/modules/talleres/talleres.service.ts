@@ -6,7 +6,7 @@ import * as cajaService from "../general/caja/caja.service";
 import * as migaoService from "../migao/migao.service";
 import * as repo from "./talleres.repository";
 import { ReservaTaller, ReservaTallerRow } from "./talleres.repository";
-import { CrearReservaInput } from "./talleres.schema";
+import { CobrarSaldoInput, CrearReservaInput } from "./talleres.schema";
 
 /**
  * Crea una reserva de taller en una sola transacción: la mesa dedicada (ver
@@ -66,6 +66,59 @@ export async function crearReserva(input: CrearReservaInput, usuarioId: string):
 
     await client.query("COMMIT");
     return reserva;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Cobra el saldo restante de una reserva — el segundo (y último) pago, tras
+ * el abono inicial de crearReserva. Mismo patrón: ingreso real en Caja
+ * (misma referenciaEntidad/moduloOrigenSlug que el abono, así ambos
+ * movimientos quedan bajo la misma referencia_id para obtenerReserva) dentro
+ * de una transacción manual, igual que crearReserva (no existe un helper
+ * withTransaction en el proyecto).
+ *
+ * El monto se valida contra `saldoPendiente` ya calculado por obtenerReserva
+ * (que suma los movimientos reales de Caja, incluido un abono mixto
+ * partido en 2 filas) — no se re-deriva aquí. Tolerancia de 0.01 para
+ * redondeos de punto flotante, en ambos sentidos: no se acepta pagar de más,
+ * y el estado solo pasa a 'pagado' cuando el pago cierra de verdad el
+ * pendiente (un pago parcial, que este diseño no soporta, no debe marcar
+ * 'pagado' por error).
+ */
+export async function cobrarSaldo(reservaId: string, input: CobrarSaldoInput, usuarioId: string): Promise<void> {
+  const reserva = await obtenerReserva(reservaId);
+  if (reserva.estado === "cerrado") throw Errors.conflict("Este taller ya está cerrado");
+
+  const montoPago = input.metodoPago === "mixto" ? input.montoEfectivo + input.montoBanco : input.monto;
+  if (montoPago > reserva.saldoPendiente + 0.01) {
+    throw Errors.badRequest(`El saldo pendiente es ${reserva.saldoPendiente}, no ${montoPago}`);
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    await cajaService.registrarIngreso(
+      {
+        moduloOrigenSlug: "anticipos_talleres",
+        referenciaEntidad: "reserva_taller",
+        referenciaId: reservaId,
+        motivo: `Saldo final taller: ${reserva.responsable}`,
+        ...input,
+      },
+      usuarioId,
+      client,
+    );
+
+    const quedaCompleto = montoPago >= reserva.saldoPendiente - 0.01;
+    if (quedaCompleto) await repo.actualizarEstado(reservaId, "pagado", client);
+
+    await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;

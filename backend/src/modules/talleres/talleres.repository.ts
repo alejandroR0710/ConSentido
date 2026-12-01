@@ -105,6 +105,21 @@ export async function getReservaById(id: string): Promise<ReservaTallerDetalleRo
   return result.rowCount ? result.rows[0] : null;
 }
 
+/**
+ * Usado por talleres.service.ts::cobrarSaldo (Tarea 5) dentro de la misma
+ * transacción que el ingreso de Caja: el saldo final solo flipa el estado a
+ * 'pagado' cuando de verdad cierra el pendiente (ver 0.01 de tolerancia en
+ * el servicio) — nunca se marca aquí 'cerrado' (eso es Tarea 6, al abrir/cerrar
+ * la mesa de Migao).
+ */
+export async function actualizarEstado(
+  reservaId: string,
+  estado: "reservado" | "pagado" | "cerrado",
+  client: PoolClient,
+): Promise<void> {
+  await client.query(`UPDATE talleres_reservas SET estado = $2 WHERE id = $1`, [reservaId, estado]);
+}
+
 export async function listParticipantes(reservaId: string): Promise<{ id: number; nombre: string }[]> {
   // id es BIGINT: con bigNumberStrings=true (ver pool.ts) el driver lo
   // devuelve como string pese al tipo declarado — se castea para que el

@@ -2,7 +2,12 @@ import { Router } from "express";
 import { authMiddleware } from "../../shared/middlewares/auth.middleware";
 import { requirePermission } from "../../shared/middlewares/rbac.middleware";
 import { asyncHandler } from "../../shared/utils/async-handler";
-import { crearReservaController, listarReservasController, obtenerReservaController } from "./talleres.controller";
+import {
+  cobrarSaldoController,
+  crearReservaController,
+  listarReservasController,
+  obtenerReservaController,
+} from "./talleres.controller";
 
 export const talleresRouter = Router();
 
@@ -14,4 +19,9 @@ talleresRouter.get(
   "/reservas/:id",
   requirePermission("talleres.reservas.ver"),
   asyncHandler(obtenerReservaController),
+);
+talleresRouter.post(
+  "/reservas/:id/cobrar-saldo",
+  requirePermission("talleres.reservas.cobrar_saldo"),
+  asyncHandler(cobrarSaldoController),
 );

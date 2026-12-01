@@ -530,7 +530,10 @@ export async function cerrarTaller(reservaId: string, usuarioId: string): Promis
   const consumo = orden ? await migaoService.calcularTotalConsumoOrden(orden.id) : 0;
   const movimientos = await cajaRepo.listMovimientosPorReferencia("reserva_taller", reservaId);
   const totalPagado = movimientos.reduce((acc, m) => acc + Number(m.monto), 0);
-  if (consumo > totalPagado + 0.01) {
+  // Sin tolerancia aquí (a diferencia de cobrarSaldo): estamos repartiendo
+  // centavos reales entre áreas, no comparando un pago humano contra un
+  // saldo — un margen de 0.01 puede perder o inventar un centavo real.
+  if (consumo > totalPagado) {
     throw Errors.conflict(
       `El consumo de la mesa ($${consumo}) supera lo pagado por el taller ($${totalPagado}). Cobra la diferencia antes de cerrar.`,
     );
@@ -547,8 +550,8 @@ Ordenar `movimientos` por `created_at` **descendente** (el más reciente primero
 2. Si `restante > 0`:
    - `deducible = min(restante, movimiento.monto)`.
    - `leftoverTalleres = movimiento.monto - deducible`.
-   - Si `leftoverTalleres > 0.01`: `actualizarMovimiento(movimiento.id, { monto: leftoverTalleres, moduloOrigenSlug: "talleres" }, client)`.
-   - Si `leftoverTalleres <= 0.01` (consumido por completo): insertar la auditoría de "anulado" (`insertEdicionHistorial`, con `datosAntes = movimiento`) **antes** de eliminarlo, luego `DELETE FROM movimientos_caja WHERE id = movimiento.id` (vía una función de repositorio existente o nueva, siguiendo exactamente el mismo orden que `anularMovimientosPorReferencia`).
+   - Si `leftoverTalleres > 0` (exacto, sin tolerancia — ver nota arriba): `actualizarMovimiento(movimiento.id, { monto: leftoverTalleres, moduloOrigenSlug: "talleres" }, client)`.
+   - Si `leftoverTalleres === 0` (consumido por completo): insertar la auditoría de "anulado" (`insertEdicionHistorial`, con `datosAntes = movimiento`) **antes** de eliminarlo, luego `DELETE FROM movimientos_caja WHERE id = movimiento.id` (vía una función de repositorio existente o nueva, siguiendo exactamente el mismo orden que `anularMovimientosPorReferencia`).
    - Insertar un movimiento nuevo con `monto = deducible`, `modulo_origen_id = migao`, mismo `turno_id`, mismo `metodo_pago`, `created_at = movimiento.created_at` (preserva la fecha real), `referencia_entidad: "reserva_taller"`, `referencia_id: reservaId`, `motivo: "Consumo de mesa — taller " + reserva.responsable`.
    - Insertar la auditoría correspondiente ("editado" o "creado", según el caso) en `movimientos_caja_ediciones` para cada fila tocada.
    - `restante -= deducible`.
@@ -580,7 +583,7 @@ Repetir con una orden que consuma menos que el movimiento más reciente. Verific
 
 - [ ] **Step 9: Verificar en runtime — consumo que exige tocar el abono (dos movimientos, posiblemente dos turnos distintos, uno ya cerrado)**
 
-Crear una reserva donde el abono se registre un día (cerrando ese turno manualmente si el flujo del proyecto lo permite) y el saldo otro día; hacer que el consumo supere el saldo final. Verificar: el movimiento del saldo queda en 0 restante y se elimina (ver su fila en `movimientos_caja_ediciones` con `accion='anulado'`); el movimiento del abono (en su propio turno, posiblemente ya cerrado) se reduce o se reparte igual que el Step 8; si ese turno ya estaba cerrado, sus totales (`monto_final_calculado_efectivo`/`banco`) cambiaron tras el cierre; si seguía abierto, no hizo falta recalcular nada (confirmarlo revisando que `actualizarCierreCalculado` no se llamó para ese turno, o que sus valores no cambiaron por no estar cerrado).
+Crear una reserva donde el abono se registre un día (cerrando ese turno manualmente si el flujo del proyecto lo permite) y el saldo otro día; hacer que el consumo supere el saldo final. Verificar: el movimiento del saldo queda en 0 restante y se elimina (ver su fila en `movimientos_caja_ediciones` con `accion='anulado'`); el movimiento del abono (en su propio turno, posiblemente ya cerrado) se reduce o se reparte igual que el Step 8. Importante — qué esperar de `monto_final_calculado_efectivo`/`banco` de ese turno: **deben quedar exactamente iguales a como estaban antes**, no cambiar. El reparto nunca mueve dinero fuera del turno ni cambia el total (solo reclasifica el área); si `recalcularCierreTurno` produjera un total distinto al de antes, eso sería la señal de un bug (dinero fantasma), no el resultado esperado. Lo que sí hay que confirmar es que `recalcularCierresSiEstanCerrados` realmente se ejecutó (y no falló) para ese turno si estaba cerrado, y que NO se llamó/no hizo nada si seguía abierto.
 
 - [ ] **Step 10: Verificar en runtime — consumo mayor a todo lo pagado**
 

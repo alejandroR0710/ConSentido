@@ -61,6 +61,13 @@ interface IngresoModalProps {
   // de éxito propia (que no tiene sentido embebida: quien embebe decide qué
   // mostrar, ej. volver al resumen de la parte).
   onVinculado?: () => void;
+  // Tercer botón del selector de modo (junto a "Agregar productos"/"Monto
+  // único"): en vez de agregar un tercer modoMonto con su propia lógica de
+  // taller acá dentro, delega todo a quien renderiza este modal — ese padre
+  // ya tiene su propio estado de qué modal mostrar (ver CajaPage.tsx) y es
+  // quien monta NuevaReservaTallerModal. Sin esta prop (resto de parents que
+  // embeben IngresoModal, ej. "Pasar a factura"), el botón ni aparece.
+  onAbrirReservaTaller?: () => void;
 }
 
 let siguienteKeyLinea = 1;
@@ -77,6 +84,7 @@ export function IngresoModal({
   embebido = false,
   vincularMesaInicial,
   onVinculado,
+  onAbrirReservaTaller,
 }: IngresoModalProps) {
   const { minimizar, descartar } = useIngresosMinimizados();
   // Mismo id si se está restaurando (para que minimizar de nuevo pise la
@@ -792,6 +800,21 @@ export function IngresoModal({
                 {op.etiqueta}
               </button>
             ))}
+            {/* No es un modoMonto más: cierra ESTE modal y deja que el padre
+                (ver CajaPage.tsx) monte NuevaReservaTallerModal en su lugar —
+                ese formulario vive entero en su propio archivo. */}
+            {onAbrirReservaTaller && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCerrar();
+                  onAbrirReservaTaller();
+                }}
+                className="flex-1 rounded-md px-3 py-1.5 text-sm font-medium text-brand-ink/70 transition-colors hover:bg-brand-green-50 dark:text-brand-vanilla/70 dark:hover:bg-brand-green-700/40"
+              >
+                Registrar taller o experiencia
+              </button>
+            )}
           </div>
         </>
       )}

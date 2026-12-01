@@ -26,6 +26,7 @@ import {
 } from "../../../shared/ingresosMinimizados/IngresosMinimizadosContext";
 import { agruparPorEtiqueta, labelMetodoPago, resumenPorAreaActual } from "../moduloOrigen";
 import { ResetearCajaModal } from "../components/ResetearCajaModal";
+import { NuevaReservaTallerModal } from "../../talleres/components/NuevaReservaTallerModal";
 import {
   SumatoriasBloqueadas,
   TemporizadorSumatorias,
@@ -77,9 +78,9 @@ export function CajaPage() {
   const [montoInicialBanco, setMontoInicialBanco] = useState(0);
   const [abriendo, setAbriendo] = useState(false);
 
-  const [modalAbierto, setModalAbierto] = useState<"ingreso" | "egreso" | "bolsillo" | "reset" | "administracion" | null>(
-    null,
-  );
+  const [modalAbierto, setModalAbierto] = useState<
+    "ingreso" | "egreso" | "bolsillo" | "reset" | "administracion" | "reservaTaller" | null
+  >(null);
   const [snapshotIngresoRestaurado, setSnapshotIngresoRestaurado] = useState<IngresoMinimizado | null>(null);
   const { pendienteDeRestaurar, limpiarPendienteDeRestaurar } = useIngresosMinimizados();
   useEffect(() => {
@@ -624,6 +625,17 @@ export function CajaPage() {
           }}
           onRegistrado={cargarResumenDeTurnoActual}
           snapshotRestaurado={snapshotIngresoRestaurado ?? undefined}
+          onAbrirReservaTaller={() => setModalAbierto("reservaTaller")}
+        />
+      )}
+
+      {modalAbierto === "reservaTaller" && (
+        <NuevaReservaTallerModal
+          onClose={() => setModalAbierto(null)}
+          onCreated={() => {
+            setModalAbierto(null);
+            setMensaje("Reserva de taller creada");
+          }}
         />
       )}
 

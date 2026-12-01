@@ -13,8 +13,9 @@
 ## Global Constraints
 
 - El proyecto **no tiene framework de pruebas automatizadas** (sin jest/vitest/mocha, sin archivos `*.test.*`, sin script `test` en `package.json`, confirmado en ambos `package.json`). La verificación de cada tarea usa `npm run typecheck` (backend y frontend), `npm run build` (backend), y una verificación manual/runtime de la función nueva (igual que se hizo para la función "Comparar con el e-commerce" en esta misma sesión) — **no se introduce un framework de pruebas nuevo como efecto secundario de este plan**. Donde el paso dice "verificar en runtime", es un script de un solo uso con `tsx` contra la base de datos de desarrollo (en el scratchpad, no se commitea) o una prueba manual vía `curl`/UI.
-- MySQL vía `mysql2`; el SQL se escribe en sintaxis Postgres (`$1`, `RETURNING`, `ON CONFLICT ... DO UPDATE`, `now()`) y se traduce en runtime (`backend/src/shared/db/pool.ts::traducir()`) — seguir ese estilo en todo SQL nuevo, no escribir sintaxis MySQL directa.
-- Toda migración nueva es un archivo independiente en `database/mysql/migraciones/` (NO editar `database/mysql/schema.sql` directamente), re-ejecutable sin duplicar filas (usar `WHERE NOT EXISTS` para los `INSERT` de catálogo, igual que `database/mysql/migraciones/2026-11-06_mesas_administrativas.sql`).
+- MySQL vía `mysql2`. El SQL dentro de los repositorios `.ts` (ejecutado vía `pool.query()`) se escribe en sintaxis Postgres (`$1`, `RETURNING`, `ON CONFLICT ... DO UPDATE`, `now()`) y se traduce en runtime (`backend/src/shared/db/pool.ts::traducir()`) — seguir ese estilo ahí. Los **archivos de migración** (`.sql` en `database/mysql/migraciones/`) son distintos: se corren directo contra MySQL (phpMyAdmin/cliente mysql), sin pasar por `pool.ts`, así que van en sintaxis MySQL normal (confirmado contra `2026-11-06_mesas_administrativas.sql` y lo ya aplicado en la Tarea 1) — no Postgres-style ahí.
+- `mesas.id` es `INT AUTO_INCREMENT`, no UUID (confirmado en la Tarea 1) — cualquier `mesaId`/`mesa_id` en este plan es `number`/`INT`, nunca `string`/`UUID`.
+- Toda migración nueva es un archivo independiente en `database/mysql/migraciones/` (NO editar `database/mysql/schema.sql` directamente), re-ejecutable sin duplicar filas (usar `WHERE NOT EXISTS` para los `INSERT` de catálogo, igual que `database/mysql/migraciones/2026-11-06_mesas_administrativas.sql`). Un `ALTER TABLE ... ADD COLUMN` no es re-ejecutable por naturaleza en MySQL (no existe `ADD COLUMN IF NOT EXISTS`); guardarlo con `information_schema` + `PREPARE` si el archivo necesita poder correrse más de una vez (como ya se hizo en la Tarea 1), o documentar "correr una sola vez" si no.
 - `movimientos_caja.monto` tiene `CHECK (monto > 0)` — nunca actualizar un movimiento a `monto = 0`; si una reasignación deja el remanente en cero, el movimiento original se elimina (con su auditoría en `movimientos_caja_ediciones` insertada ANTES del `DELETE`, mismo orden que `anularMovimientosPorReferencia` en `caja.service.ts`), no se actualiza a cero.
 - Cualquier recálculo de cierre de turno (`caja.service.ts::recalcularCierresSiEstanCerrados`) se llama **después** del COMMIT de la transacción que originó el cambio, nunca dentro de ella (mismo cuidado que el resto del código ya documenta).
 - Nuevos permisos bajo el namespace `talleres.*`, módulo `talleres` (ya existe en `modulos`), otorgados a los mismos roles que ya tienen `general.caja.registrar_ingreso` (consulta dinámica, nunca nombres de rol hardcodeados) — esto no es un panel solo-admin.
@@ -42,6 +43,14 @@
 
 - [ ] **Step 1: Escribir la migración**
 
+> **Nota post-implementación (Task 1 ya ejecutada):** `mesas.id` resultó ser
+> `INT AUTO_INCREMENT`, no UUID — así que `mesa_id` abajo es `INT`, no
+> `UUID`. Cualquier interfaz posterior del plan que diga `mesaId: string`
+> debe leerse como `mesaId: number`. Además, los archivos de migración de
+> este proyecto están en sintaxis MySQL directa (no Postgres-traducida) —
+> solo el SQL dentro de los repositorios `.ts` (ejecutado vía `pool.query()`)
+> sigue el estilo Postgres que traduce `pool.ts::traducir()`.
+
 ```sql
 -- database/mysql/migraciones/2026-11-30_talleres_reservas.sql
 -- Re-ejecutable: los INSERT de catálogo usan WHERE NOT EXISTS.
@@ -49,8 +58,8 @@
 ALTER TABLE mesas ADD COLUMN es_taller BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS talleres_reservas (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), -- copiar el mecanismo exacto de default/generación de id UUID que ya use otra tabla de este proyecto (ej. `ordenes`); si ese default no existe allí, generar el UUID en la capa de repositorio igual que se haga en esa tabla de referencia.
-  mesa_id UUID NOT NULL REFERENCES mesas(id),
+  id CHAR(36) PRIMARY KEY DEFAULT (UUID()), -- mismo mecanismo que `ordenes.id`/`usuarios.id`.
+  mesa_id INT NOT NULL REFERENCES mesas(id),
   fecha DATE NOT NULL,
   hora_inicio TIME NOT NULL,
   hora_fin TIME NOT NULL,
@@ -138,7 +147,7 @@ git commit -m "feat(talleres): esquema de reservas, mesa de taller y permisos"
 
 **Interfaces:**
 - Consumes: columna `mesas.es_taller` (Tarea 1); `migao.repository.ts::getItemsPorOrden(ordenId, executor?)` y `migao.service.ts::calcularItemsConSubtotal<T>(items)` (ya existen, línea ~867 y ~661) para calcular el consumo; `migao.repository.ts::cerrarOrdenEstado(client, ordenId)` (ya existe) para cerrar la orden; `migao.service.ts::aplicarConsumoFaltanteAlCerrar` (ya existe, se llama igual que en `cerrarOrden`) para el descuento de inventario.
-- Produces: `migao.service.ts::crearMesaParaReservaTaller(params: { numero: string; capacidad: number }, client: PoolClient): Promise<Mesa>`, `migao.service.ts::cerrarOrdenSinCobro(ordenId: string, client: PoolClient): Promise<void>`, `migao.service.ts::calcularTotalConsumoOrden(ordenId: string, executor?: PoolClient): Promise<number>`, y `migao.service.ts::obtenerOrdenActivaDeMesa(mesaId: string, executor?: Pool | PoolClient): Promise<{ id: string } | null>` — usadas por el módulo `talleres` en las Tareas 4, 6 y 10 (la mesa de un taller nunca aparece en el flujo normal de mesero — ver Step 7 — así que `talleres` necesita su propia forma de encontrar/saber si ya existe una orden abierta sobre su mesa).
+- Produces: `migao.service.ts::crearMesaParaReservaTaller(params: { numero: string; capacidad: number }, client: PoolClient): Promise<Mesa>`, `migao.service.ts::cerrarOrdenSinCobro(ordenId: string, client: PoolClient): Promise<void>`, `migao.service.ts::calcularTotalConsumoOrden(ordenId: string, executor?: PoolClient): Promise<number>`, y `migao.service.ts::obtenerOrdenActivaDeMesa(mesaId: number, executor?: Pool | PoolClient): Promise<{ id: string } | null>` — usadas por el módulo `talleres` en las Tareas 4, 6 y 10 (la mesa de un taller nunca aparece en el flujo normal de mesero — ver Step 7 — así que `talleres` necesita su propia forma de encontrar/saber si ya existe una orden abierta sobre su mesa).
 
 - [ ] **Step 1: `migao.repository.ts::crearMesaTaller`**
 
@@ -177,7 +186,7 @@ Revisar primero si ya existe algo equivalente (ej. lo que use `combinarMesasConO
 
 ```ts
 export async function obtenerOrdenActivaDeMesa(
-  mesaId: string,
+  mesaId: number,
   executor: Pool | PoolClient = pool,
 ): Promise<{ id: string; estado: string } | null> {
   // SELECT id, estado FROM ordenes WHERE mesa_id = $1 AND estado NOT IN ('cerrada', 'cancelada')
@@ -278,7 +287,7 @@ export const crearReservaSchema = z.object({
 
 ```ts
 export async function crearReserva(
-  input: { mesaId: string; fecha: string; horaInicio: string; horaFin: string; cantidadPersonas: number; responsable: string; descripcion?: string; montoTotal: number; usuarioId: string },
+  input: { mesaId: number; fecha: string; horaInicio: string; horaFin: string; cantidadPersonas: number; responsable: string; descripcion?: string; montoTotal: number; usuarioId: string },
   client: PoolClient,
 ): Promise<ReservaTaller> {
   // INSERT INTO talleres_reservas (mesa_id, fecha, hora_inicio, hora_fin, cantidad_personas,

@@ -307,7 +307,7 @@ export async function agregarParticipante(reservaId: string, nombre: string, cli
 export async function crearReserva(input: CrearReservaInput, usuarioId: string): Promise<ReservaTaller> {
   return withTransaction(async (client) => {
     const mesa = await migaoService.crearMesaParaReservaTaller(
-      { numero: `TLR-${crypto.randomUUID().slice(0, 8).toUpperCase()}`, capacidad: input.cantidadPersonas },
+      { numero: `TLR-${crypto.randomUUID().slice(0, 6).toUpperCase()}`, capacidad: input.cantidadPersonas }, // 6 hex, no 8: `mesas.numero` es VARCHAR(10) y "TLR-" ya ocupa 4.
       client,
     );
     const reserva = await repo.crearReserva({ mesaId: mesa.id, ...input, usuarioId }, client);

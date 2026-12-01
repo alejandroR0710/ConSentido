@@ -36,6 +36,29 @@ export interface ReservaTaller {
   estado: "reservado" | "pagado" | "cerrado";
 }
 
+// POST /talleres/reservas NO devuelve el shape camelCase de arriba: su
+// service (talleres.service.ts::crearReserva) retorna la fila cruda de
+// `RETURNING *` tal cual (talleres.repository.ts::ReservaTaller, raw
+// snake_case), sin pasar por el mapResumen que sí usan listarReservas/
+// obtenerReserva — mismo patrón de otros repos de este proyecto (migao,
+// con_sentido) que devuelven la fila sin mapear. `monto_total` llega como
+// string (NUMERIC del driver), igual que `precio` en Producto (migao/api.ts).
+export interface ReservaTallerCreada {
+  id: string;
+  mesa_id: number;
+  fecha: string;
+  hora_inicio: string;
+  hora_fin: string;
+  cantidad_personas: number;
+  responsable: string;
+  descripcion: string | null;
+  monto_total: string;
+  estado: "reservado" | "pagado" | "cerrado";
+  usuario_id: string;
+  created_at: string;
+  closed_at: string | null;
+}
+
 export interface ReservaTallerDetalle extends ReservaTaller {
   descripcion: string | null;
   // No la usan las Tareas 7-9, pero sí el botón "Abrir mesa" de la Tarea 10
@@ -54,7 +77,7 @@ export interface ReservaTallerDetalle extends ReservaTaller {
 
 export const talleresApi = {
   crearReserva: (input: CrearReservaInput) =>
-    apiFetch<ReservaTaller>("/talleres/reservas", { method: "POST", body: input }),
+    apiFetch<ReservaTallerCreada>("/talleres/reservas", { method: "POST", body: input }),
   // Sin rango, el backend trae todo (lo que necesita un calendario que pagina
   // en el cliente) — ver talleres.schema.ts::listarReservasQuerySchema.
   listarReservas: (rango?: { desde: string; hasta: string }) => {

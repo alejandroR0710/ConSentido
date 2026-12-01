@@ -16,6 +16,7 @@ import { migaoRouter } from "./modules/migao/migao.routes";
 import { pedidosRouter } from "./modules/pedidos/pedidos.routes";
 import { recetarioRouter } from "./modules/recetario/recetario.routes";
 import { reportesRouter } from "./modules/reportes/reportes.routes";
+import { talleresRouter } from "./modules/talleres/talleres.routes";
 import { tareasRouter } from "./modules/tareas/tareas.routes";
 import { valesRouter } from "./modules/vales/vales.routes";
 import { velasRouter } from "./modules/velas/velas.routes";
@@ -101,6 +102,7 @@ export function createApp() {
   app.use("/api/v1/pedidos", pedidosRouter);
   app.use("/api/v1/vales", valesRouter);
   app.use("/api/v1/recetario", recetarioRouter);
+  app.use("/api/v1/talleres", talleresRouter);
 
   // Hosting (cPanel): el mismo proceso sirve el frontend compilado, así API
   // y página quedan en el mismo dominio (frontend construido con

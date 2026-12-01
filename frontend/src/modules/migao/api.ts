@@ -40,6 +40,10 @@ export interface Mesa {
   // Solo Root/Super Root pueden abrir o mover una orden hacia esta mesa
   // (migao.mesas.usar_administrativa) — Mesero no debe verla como opción.
   administrativa: boolean;
+  // Mesa creada por el módulo Talleres para una reserva — nunca aparece en
+  // el plano normal de Migao (ver filtro en MeseroPage/EditorMesasPage); su
+  // flujo real vive en el módulo `talleres`, no acá.
+  es_taller: boolean;
 }
 
 export interface OrdenHistorialResumen extends OrdenResumen {

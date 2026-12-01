@@ -1,4 +1,4 @@
-import { PoolClient, pool } from "../../shared/db/pool";
+import { Pool, PoolClient, pool } from "../../shared/db/pool";
 import { Errors } from "../../shared/utils/app-error";
 import { tienePermiso } from "../../shared/middlewares/rbac.middleware";
 import { descomponerPago, exigirMontoRecibidoEfectivo } from "../../shared/utils/pago-mixto";
@@ -2195,4 +2195,87 @@ export async function marcarCotizacionFacturada(id: string, ventaId: string) {
   const actualizada = await repo.marcarCotizacionFacturada(id, ventaId);
   if (!actualizada) throw Errors.notFound("Cotización no encontrada");
   return repo.getCotizacionPorId(id);
+}
+
+// ============================================================================
+// Primitivas de Migao usadas por el módulo `talleres` (Tareas 3-6 y 10 del
+// plan de reservas de Talleres). La mesa de un taller nunca aparece en el
+// plano normal de Migao (es_taller=true, ver repo.crearMesaTaller y el
+// filtro en MeseroPage/EditorMesasPage) ni en /mesero, así que `talleres`
+// necesita su propia forma de crear esa mesa, encontrar su orden abierta,
+// calcular su consumo y cerrarla sin pasar por el cobro normal — el dinero
+// de un taller se cobra como anticipo + saldo desde Caja (ingresos), nunca
+// desde el cobro de mesa de Migao.
+// ============================================================================
+
+/** Envoltorio delgado sobre repo.crearMesaTaller — `talleres` solo debe
+ *  importar migao.service (nunca migao.repository directamente), igual que
+ *  el resto de módulos cruzados de este proyecto. */
+export async function crearMesaParaReservaTaller(params: { numero: string; capacidad: number }, client: PoolClient) {
+  return repo.crearMesaTaller(params, client);
+}
+
+/**
+ * Orden activa (no cerrada/cancelada) sobre una mesa dada — equivalente,
+ * para una sola mesa, a lo que combinarMesasConOrdenes hace en el frontend
+ * cruzando TODAS las mesas contra listOrdenesAbiertas. No hay nada
+ * reutilizable para una mesa sola: la mesa de un taller ni siquiera aparece
+ * en esa lista (se filtra por es_taller en el plano), así que `talleres`
+ * necesita poder preguntar directamente "¿esta mesa ya tiene una orden
+ * abierta?" sin pasar por el plano de Migao.
+ */
+export async function obtenerOrdenActivaDeMesa(
+  mesaId: number,
+  executor: Pool | PoolClient = pool,
+): Promise<{ id: string; estado: string } | null> {
+  const result = await executor.query(
+    `SELECT id, estado FROM ordenes WHERE mesa_id = $1 AND estado NOT IN ('cerrada', 'cancelada')
+      ORDER BY created_at DESC LIMIT 1`,
+    [mesaId],
+  );
+  return result.rowCount ? result.rows[0] : null;
+}
+
+/** Cuánto vale, en total, lo que de verdad hay que cobrar de una orden —
+ *  mismo filtro que usa cerrarOrden internamente (los ítems cancelados, o ya
+ *  pagados aparte en pagarItems, no cuentan). Lo usa `talleres` para saber
+ *  si el consumo de la mesa superó el anticipo ya cobrado y hay que cobrar
+ *  un saldo adicional por Caja antes de cerrar. */
+export async function calcularTotalConsumoOrden(ordenId: string, executor: Pool | PoolClient = pool): Promise<number> {
+  const itemsRaw = await repo.getItemsPorOrden(ordenId, executor);
+  const items = calcularItemsConSubtotal(itemsRaw).filter((i) => i.estado !== "cancelado" && !i.venta_id);
+  return items.reduce((acc, i) => acc + i.subtotal, 0);
+}
+
+/**
+ * Cierra la orden de la mesa de un taller SIN pasar por el cobro normal de
+ * Migao — el dinero ya entró aparte (anticipo + saldo vía Caja, ingreso
+ * manual registrado por `talleres`), así que esta función nunca llama a
+ * cajaService.registrarIngreso ni crea filas en `pagos`. Sí hace el mismo
+ * rescate de consumo de inventario que cerrarOrden/cerrarCobroAdministrativo
+ * (aplicarConsumoFaltanteAlCerrar), para que el stock quede correcto aunque
+ * no haya cobro: sin esto, cualquier ítem que nunca llegó a "listo" en
+ * Cocina perdería su consumo para siempre en cuanto la orden quedara
+ * 'cerrada'.
+ *
+ * A diferencia de cerrarOrden, recibe el `client` de una transacción ya
+ * abierta por quien llama (el módulo `talleres`, que en la misma
+ * transacción también registra el ingreso en Caja) en vez de abrir la suya
+ * propia — por eso necesita `usuarioId` explícito (lo exige
+ * aplicarConsumoFaltanteAlCerrar para dejar auditoría de quién consumió el
+ * inventario), algo que el resto de "cerrar sin cobrar" de este archivo
+ * obtiene del usuario autenticado en el controller.
+ */
+export async function cerrarOrdenSinCobro(ordenId: string, usuarioId: string, client: PoolClient): Promise<void> {
+  const orden = await repo.getOrdenById(ordenId, client, true);
+  if (!orden) throw Errors.notFound("Orden no encontrada");
+  if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada");
+  if (orden.estado === "cancelada") throw Errors.conflict("Esta orden fue cancelada");
+
+  const itemsRaw = await repo.getItemsPorOrden(ordenId, client);
+  const items = calcularItemsConSubtotal(itemsRaw).filter((i) => i.estado !== "cancelado" && !i.venta_id);
+  const alertasInventario = await aplicarConsumoFaltanteAlCerrar(client, items, usuarioId);
+  notificarAlertasInventario(alertasInventario);
+
+  await repo.cerrarOrdenEstado(client, ordenId);
 }

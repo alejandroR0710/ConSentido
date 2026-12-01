@@ -487,7 +487,11 @@ export function MeseroPage() {
               // Root también usan esta pantalla y sí deben verlas. El backend
               // vuelve a validar esto de todas formas al crear/mover la orden.
               mesasLayout.filter(
-                (m) => m.piso === borradorPiso && m.activo && (puedeVerAdministrativas || !m.administrativa),
+                (m) =>
+                  m.piso === borradorPiso &&
+                  m.activo &&
+                  !m.es_taller &&
+                  (puedeVerAdministrativas || !m.administrativa),
               ),
               ordenes,
             )}
@@ -701,7 +705,7 @@ export function MeseroPage() {
           mesaActual={ordenActual?.mesa_numero ?? null}
           pisoActual={ordenActual?.mesa_piso ?? null}
           nombreActual={ordenActual?.nombre ?? null}
-          mesasLayout={mesasLayout.filter((m) => puedeVerAdministrativas || !m.administrativa)}
+          mesasLayout={mesasLayout.filter((m) => !m.es_taller && (puedeVerAdministrativas || !m.administrativa))}
           ordenes={ordenes}
           onCerrar={() => setCambiarMesaAbierto(false)}
           onGuardar={guardarNuevaMesa}

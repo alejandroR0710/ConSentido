@@ -53,7 +53,9 @@ export function EditorMesasPage() {
     return <Navigate to="/migao" replace />;
   }
 
-  const mesasDelArea = mesas.filter((m) => m.piso === piso && (mostrarInactivas || m.activo));
+  // es_taller: mesas creadas por el módulo Talleres para una reserva — no se
+  // dibujan ni se editan desde acá, su único dueño es `talleres`.
+  const mesasDelArea = mesas.filter((m) => m.piso === piso && !m.es_taller && (mostrarInactivas || m.activo));
   // El editor no necesita ocupación real (mover/redimensionar no la usa),
   // pero FloorPlanCanvas espera el shape MesaConOcupacion.
   const mesasParaPlano: MesaConOcupacion[] = mesasDelArea.map((m) => ({ ...m, ordenes: [] }));

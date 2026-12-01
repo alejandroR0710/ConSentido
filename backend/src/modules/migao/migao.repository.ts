@@ -5,7 +5,7 @@ type Executor = Pool | PoolClient;
 
 export async function listMesas() {
   const result = await pool.query(
-    `SELECT id, zona_id, numero, piso, capacidad, estado, pos_x, pos_y, ancho, alto, activo, administrativa
+    `SELECT id, zona_id, numero, piso, capacidad, estado, pos_x, pos_y, ancho, alto, activo, administrativa, es_taller
        FROM mesas ORDER BY piso ASC, numero ASC`,
   );
   return result.rows;
@@ -87,6 +87,22 @@ export async function getOrCreateMesaPorNumero(numero: string, piso = 1) {
   const result = await pool.query(
     `SELECT id, numero, piso, administrativa FROM mesas WHERE numero = $1 AND piso = $2 AND zona_id IS NULL LIMIT 1`,
     [numero, piso],
+  );
+  return result.rows[0];
+}
+
+/** Mesa dedicada a una reserva de Talleres (módulo `talleres`, Tareas 3+):
+ *  vive en `mesas` para reusar órdenes/ítems/inventario tal cual, pero sin
+ *  zona ni posición — nunca aparece en el plano normal de Migao (ver el
+ *  filtro por `es_taller` en MeseroPage/EditorMesasPage). Se recibe `client`
+ *  porque siempre se crea dentro de la transacción de `talleres` que también
+ *  crea la reserva. */
+export async function crearMesaTaller(params: { numero: string; capacidad: number }, client: PoolClient) {
+  const result = await client.query(
+    `INSERT INTO mesas (numero, piso, capacidad, estado, activo, administrativa, es_taller)
+     VALUES ($1, 1, $2, 'libre', true, false, true)
+     RETURNING *`,
+    [params.numero, params.capacidad],
   );
   return result.rows[0];
 }

@@ -147,7 +147,7 @@ git commit -m "feat(talleres): esquema de reservas, mesa de taller y permisos"
 
 **Interfaces:**
 - Consumes: columna `mesas.es_taller` (Tarea 1); `migao.repository.ts::getItemsPorOrden(ordenId, executor?)` y `migao.service.ts::calcularItemsConSubtotal<T>(items)` (ya existen, línea ~867 y ~661) para calcular el consumo; `migao.repository.ts::cerrarOrdenEstado(client, ordenId)` (ya existe) para cerrar la orden; `migao.service.ts::aplicarConsumoFaltanteAlCerrar` (ya existe, se llama igual que en `cerrarOrden`) para el descuento de inventario.
-- Produces: `migao.service.ts::crearMesaParaReservaTaller(params: { numero: string; capacidad: number }, client: PoolClient): Promise<Mesa>`, `migao.service.ts::cerrarOrdenSinCobro(ordenId: string, client: PoolClient): Promise<void>`, `migao.service.ts::calcularTotalConsumoOrden(ordenId: string, executor?: PoolClient): Promise<number>`, y `migao.service.ts::obtenerOrdenActivaDeMesa(mesaId: number, executor?: Pool | PoolClient): Promise<{ id: string } | null>` — usadas por el módulo `talleres` en las Tareas 4, 6 y 10 (la mesa de un taller nunca aparece en el flujo normal de mesero — ver Step 7 — así que `talleres` necesita su propia forma de encontrar/saber si ya existe una orden abierta sobre su mesa).
+- Produces: `migao.service.ts::crearMesaParaReservaTaller(params: { numero: string; capacidad: number }, client: PoolClient): Promise<Mesa>`, `migao.service.ts::cerrarOrdenSinCobro(ordenId: string, usuarioId: string, client: PoolClient): Promise<void>` (el `usuarioId` lo exige `aplicarConsumoFaltanteAlCerrar` para la auditoría de inventario), `migao.service.ts::calcularTotalConsumoOrden(ordenId: string, executor?: PoolClient): Promise<number>`, y `migao.service.ts::obtenerOrdenActivaDeMesa(mesaId: number, executor?: Pool | PoolClient): Promise<{ id: string } | null>` — usadas por el módulo `talleres` en las Tareas 4, 6 y 10 (la mesa de un taller nunca aparece en el flujo normal de mesero — ver Step 7 — así que `talleres` necesita su propia forma de encontrar/saber si ya existe una orden abierta sobre su mesa).
 
 - [ ] **Step 1: `migao.repository.ts::crearMesaTaller`**
 
@@ -214,10 +214,11 @@ export async function calcularTotalConsumoOrden(
 - [ ] **Step 6: `migao.service.ts::cerrarOrdenSinCobro`**
 
 ```ts
-export async function cerrarOrdenSinCobro(ordenId: string, client: PoolClient): Promise<void> {
+export async function cerrarOrdenSinCobro(ordenId: string, usuarioId: string, client: PoolClient): Promise<void> {
   // 1. Cargar la orden; si estado ya es 'cerrada' o 'cancelada', lanzar Errors.conflict.
-  // 2. await aplicarConsumoFaltanteAlCerrar(ordenId, client) — mismo paso que cerrarOrden,
-  //    para que el inventario quede correcto aunque no haya cobro.
+  // 2. await aplicarConsumoFaltanteAlCerrar(client, items, usuarioId) — mismo paso que cerrarOrden,
+  //    para que el inventario quede correcto aunque no haya cobro (usuarioId es obligatorio:
+  //    lo exige la auditoría del movimiento de inventario, sin valor placeholder seguro).
   // 3. await repo.cerrarOrdenEstado(client, ordenId).
   // Nunca llama cajaService.registrarIngreso ni crea filas en `pagos`.
 }
@@ -556,7 +557,7 @@ Acumular en un `Set<string>` cada `turno_id` tocado.
 
 - [ ] **Step 4: Cerrar la orden, actualizar la reserva, recalcular cierres**
 
-Dentro de la misma transacción: `migaoService.cerrarOrdenSinCobro(ordenId, client)`; `repo.actualizarEstado(reservaId, "cerrado", client)` + marcar `closed_at`. Después del `COMMIT` (fuera de la transacción, nunca dentro): `await cajaService.recalcularCierresSiEstanCerrados([...turnoIdsTocados])`.
+Dentro de la misma transacción: `migaoService.cerrarOrdenSinCobro(ordenId, usuarioId, client)`; `repo.actualizarEstado(reservaId, "cerrado", client)` + marcar `closed_at`. Después del `COMMIT` (fuera de la transacción, nunca dentro): `await cajaService.recalcularCierresSiEstanCerrados([...turnoIdsTocados])`.
 
 - [ ] **Step 5: Ruta**
 

@@ -40,3 +40,19 @@ export const crearReservaSchema = z
   .refine((v) => v.horaFin > v.horaInicio, { message: "horaFin debe ser mayor que horaInicio", path: ["horaFin"] });
 
 export type CrearReservaInput = z.infer<typeof crearReservaSchema>;
+
+const FECHA_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+// Mismo patrón que analytics.schema.ts::analyticsRangoSchema, pero acá el
+// rango es opcional de verdad: sin desde/hasta, listarReservas trae todo
+// (lo que necesita, por ejemplo, un calendario que pagina en el cliente).
+export const listarReservasQuerySchema = z
+  .object({
+    desde: z.string().regex(FECHA_REGEX, "Formato de fecha inválido (YYYY-MM-DD)").optional(),
+    hasta: z.string().regex(FECHA_REGEX, "Formato de fecha inválido (YYYY-MM-DD)").optional(),
+  })
+  .refine((v) => (v.desde == null) === (v.hasta == null), {
+    message: "Debe enviar 'desde' y 'hasta' juntos, o ninguno de los dos",
+    path: ["desde"],
+  });
+export type ListarReservasQuery = z.infer<typeof listarReservasQuerySchema>;

@@ -1,4 +1,4 @@
-import { PoolClient } from "../../shared/db/pool";
+import { pool, PoolClient } from "../../shared/db/pool";
 
 export interface ReservaTaller {
   id: string;
@@ -60,4 +60,58 @@ export async function agregarParticipante(reservaId: string, nombre: string, cli
     reservaId,
     nombre,
   ]);
+}
+
+export interface ReservaTallerRow extends ReservaTaller {
+  mesa_numero: string;
+}
+
+export interface ReservaTallerDetalleRow extends ReservaTallerRow {
+  mesa_piso: number;
+}
+
+/**
+ * Lectura para el calendario/tabla (Tareas 7-9). El join a mesas solo
+ * expone mesa_numero por si el frontend la necesita; fecha/hora ya salen
+ * de talleres_reservas.
+ */
+export async function listReservas(rango?: { desde: string; hasta: string }): Promise<ReservaTallerRow[]> {
+  const where = rango ? "WHERE r.fecha BETWEEN $1 AND $2" : "";
+  const params = rango ? [rango.desde, rango.hasta] : [];
+  const result = await pool.query<ReservaTallerRow>(
+    `SELECT r.*, m.numero AS mesa_numero
+       FROM talleres_reservas r
+       JOIN mesas m ON m.id = r.mesa_id
+       ${where}
+      ORDER BY r.fecha ASC, r.hora_inicio ASC`,
+    params,
+  );
+  return result.rows;
+}
+
+/**
+ * Detalle de una reserva puntual — agrega mesa_piso (el listado no lo
+ * necesita) para que talleres.service.ts::obtenerReserva pueda devolver
+ * mesaNumero/mesaPiso (Tarea 10, botón "Abrir mesa").
+ */
+export async function getReservaById(id: string): Promise<ReservaTallerDetalleRow | null> {
+  const result = await pool.query<ReservaTallerDetalleRow>(
+    `SELECT r.*, m.numero AS mesa_numero, m.piso AS mesa_piso
+       FROM talleres_reservas r
+       JOIN mesas m ON m.id = r.mesa_id
+      WHERE r.id = $1`,
+    [id],
+  );
+  return result.rowCount ? result.rows[0] : null;
+}
+
+export async function listParticipantes(reservaId: string): Promise<{ id: number; nombre: string }[]> {
+  // id es BIGINT: con bigNumberStrings=true (ver pool.ts) el driver lo
+  // devuelve como string pese al tipo declarado — se castea para que el
+  // valor real cumpla lo que promete la firma.
+  const result = await pool.query<{ id: string; nombre: string }>(
+    `SELECT id, nombre FROM talleres_reserva_participantes WHERE reserva_id = $1 ORDER BY created_at ASC`,
+    [reservaId],
+  );
+  return result.rows.map((row) => ({ id: Number(row.id), nombre: row.nombre }));
 }

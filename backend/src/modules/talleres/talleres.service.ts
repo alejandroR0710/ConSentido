@@ -1,9 +1,11 @@
 import { randomUUID } from "crypto";
 import { pool } from "../../shared/db/pool";
+import { Errors } from "../../shared/utils/app-error";
+import * as cajaRepo from "../general/caja/caja.repository";
 import * as cajaService from "../general/caja/caja.service";
 import * as migaoService from "../migao/migao.service";
 import * as repo from "./talleres.repository";
-import { ReservaTaller } from "./talleres.repository";
+import { ReservaTaller, ReservaTallerRow } from "./talleres.repository";
 import { CrearReservaInput } from "./talleres.schema";
 
 /**
@@ -70,4 +72,95 @@ export async function crearReserva(input: CrearReservaInput, usuarioId: string):
   } finally {
     client.release();
   }
+}
+
+export interface ReservaTallerResumen {
+  id: string;
+  fecha: string;
+  horaInicio: string;
+  horaFin: string;
+  responsable: string;
+  cantidadPersonas: number;
+  montoTotal: number;
+  estado: ReservaTaller["estado"];
+}
+
+export interface ReservaTallerDetalle extends ReservaTallerResumen {
+  descripcion: string | null;
+  // mesaId no lo necesita el frontend (Tareas 7-9 lo ignoran en el JSON),
+  // pero sí talleres.service.ts::cerrarTaller (Tarea 6) y el botón "Abrir
+  // mesa" (Tarea 10) — se mantiene en el objeto de servicio.
+  mesaId: number;
+  mesaNumero: string;
+  mesaPiso: number;
+  participantes: { id: number; nombre: string }[];
+  saldoPagado: number;
+  saldoPendiente: number;
+  // null cuando Migao todavía no abrió una orden sobre la mesa del taller
+  // (caso normal hasta que exista la Tarea 10) — le dice al frontend que
+  // debe mostrar "Abrir mesa" en vez de un consumo.
+  ordenId: string | null;
+  consumoActual: number | null;
+}
+
+function mapResumen(row: ReservaTallerRow): ReservaTallerResumen {
+  return {
+    id: row.id,
+    fecha: row.fecha,
+    horaInicio: row.hora_inicio,
+    horaFin: row.hora_fin,
+    responsable: row.responsable,
+    cantidadPersonas: row.cantidad_personas,
+    montoTotal: Number(row.monto_total),
+    estado: row.estado,
+  };
+}
+
+/** Listado para el calendario/tabla de talleres (Tareas 7-9). */
+export async function listarReservas(rango?: { desde: string; hasta: string }): Promise<ReservaTallerResumen[]> {
+  const rows = await repo.listReservas(rango);
+  return rows.map(mapResumen);
+}
+
+/**
+ * Detalle de una reserva: participantes, saldo pendiente contra lo que ya
+ * entró a Caja como abono/saldo (`listMovimientosPorReferencia`, importado
+ * directo de caja.repository.ts para no reabrir la lógica de cierre de
+ * turno de caja.service.ts), y el consumo de la mesa si Migao ya le abrió
+ * una orden encima.
+ */
+export async function obtenerReserva(id: string): Promise<ReservaTallerDetalle> {
+  const row = await repo.getReservaById(id);
+  if (!row) throw Errors.notFound("Reserva de taller no encontrada");
+
+  const [participantes, movimientos, ordenActiva] = await Promise.all([
+    repo.listParticipantes(row.id),
+    cajaRepo.listMovimientosPorReferencia("reserva_taller", row.id),
+    migaoService.obtenerOrdenActivaDeMesa(row.mesa_id),
+  ]);
+
+  // Solo los 'ingreso' cuentan como pagado: aunque hoy la única forma de
+  // llegar aquí es el abono inicial de crearReserva, este filtro es el
+  // mismo que usa pedidos.repository.ts::sumIngresosPorAreaDePedido para no
+  // contar de más si algún día un saldo cobrado de más se revierte con un
+  // 'egreso' bajo la misma referencia.
+  const saldoPagado = movimientos
+    .filter((m: { tipo: string; monto: string }) => m.tipo === "ingreso")
+    .reduce((acc: number, m: { monto: string }) => acc + Number(m.monto), 0);
+
+  const ordenId = ordenActiva ? ordenActiva.id : null;
+  const consumoActual = ordenActiva ? await migaoService.calcularTotalConsumoOrden(ordenActiva.id) : null;
+
+  return {
+    ...mapResumen(row),
+    descripcion: row.descripcion,
+    mesaId: row.mesa_id,
+    mesaNumero: row.mesa_numero,
+    mesaPiso: row.mesa_piso,
+    participantes,
+    saldoPagado,
+    saldoPendiente: Number(row.monto_total) - saldoPagado,
+    ordenId,
+    consumoActual,
+  };
 }

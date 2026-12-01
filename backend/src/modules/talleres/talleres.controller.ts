@@ -26,3 +26,8 @@ export async function cobrarSaldoController(req: Request, res: Response) {
   await service.cobrarSaldo(req.params.id, data, req.auth!.usuarioId);
   return ok(res, { ok: true });
 }
+
+export async function cerrarTallerController(req: Request, res: Response) {
+  await service.cerrarTaller(req.params.id, req.auth!.usuarioId);
+  return ok(res, { ok: true });
+}

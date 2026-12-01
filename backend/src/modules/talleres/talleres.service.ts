@@ -127,6 +127,170 @@ export async function cobrarSaldo(reservaId: string, input: CobrarSaldoInput, us
   }
 }
 
+/** Pesos (string DECIMAL del driver o number) → centavos enteros. Todo el
+ *  reparto de cerrarTaller se hace en centavos para que la suma se conserve
+ *  exacta (sin errores de punto flotante que creen o pierdan un centavo). */
+function aCentavos(valor: string | number): number {
+  return Math.round(Number(valor) * 100);
+}
+
+/** Día calendario (hora Bogotá) de un movimiento — mismo criterio que
+ *  caja.service.ts::anularMovimientosPorReferencia para la auditoría. */
+function fechaBogota(createdAt: Date | string): string {
+  return new Date(createdAt).toLocaleDateString("en-CA", { timeZone: "America/Bogota" });
+}
+
+/**
+ * Liquida un taller ya pagado: cierra la orden de su mesa en Migao (sin
+ * cobro, la plata ya entró por Caja) y reparte lo cobrado (abono + saldo,
+ * hoy en el área anticipos_talleres) entre Migao (lo que se consumió en la
+ * mesa) y Talleres (el resto, ya reconocido como ingreso).
+ *
+ * Reparto, del pago más reciente al más antiguo (el saldo final antes que el
+ * abono), con `restante = consumo`:
+ *  - restante ya en 0 → el movimiento solo cambia de área a 'talleres'.
+ *  - si no, se descuenta `deducible = min(restante, monto)`:
+ *      · si queda algo para Talleres, se actualiza el monto y pasa a 'talleres';
+ *      · si no queda nada, se BORRA (monto > 0 es un CHECK de la tabla), con
+ *        la auditoría 'anulado' insertada ANTES del DELETE (mismo orden que
+ *        caja.service.ts::anularMovimientosPorReferencia);
+ *      · y se inserta un movimiento nuevo de 'migao' por `deducible`, en el
+ *        mismo turno, método y fecha que el original (insertMovimientoDerivado).
+ * Cada movimiento de un turno conserva su total exacto (todo en centavos):
+ * los cierres de turno ya hechos no cambian en efectivo/banco, solo en el
+ * desglose por área — aun así se recalculan después del COMMIT, como pide
+ * el patrón de Caja para cualquier edición retroactiva.
+ *
+ * Todo (lecturas para validar incluidas) corre en una sola transacción con
+ * la reserva y sus movimientos bloqueados (FOR UPDATE): si el consumo supera
+ * lo pagado, o cualquier paso falla, no se toca nada.
+ */
+export async function cerrarTaller(reservaId: string, usuarioId: string): Promise<void> {
+  // Validación rápida, fuera de la transacción (404 / estados obvios).
+  const reserva = await obtenerReserva(reservaId);
+  if (reserva.estado === "cerrado") throw Errors.conflict("Este taller ya está cerrado");
+  if (reserva.estado !== "pagado") throw Errors.conflict("El saldo debe estar pagado por completo antes de cerrar");
+
+  const turnosTocados = new Set<string>();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    // Re-validar con la fila bloqueada: otro cierre/cobro concurrente pudo
+    // cambiar el estado entre la lectura de arriba y este punto.
+    const estado = await repo.bloquearReserva(reservaId, client);
+    if (estado === "cerrado") throw Errors.conflict("Este taller ya está cerrado");
+    if (estado !== "pagado") throw Errors.conflict("El saldo debe estar pagado por completo antes de cerrar");
+
+    // Un slug inexistente haría que el COALESCE de actualizarMovimiento deje
+    // el área vieja en silencio (o que el INSERT quede sin área): mejor fallar.
+    for (const slug of ["talleres", "migao"]) {
+      if ((await cajaRepo.getModuloIdPorSlug(slug, client)) === null) {
+        throw new Error(`No existe el módulo '${slug}' en la tabla modulos`);
+      }
+    }
+
+    const orden = await migaoService.obtenerOrdenActivaDeMesa(reserva.mesaId, client);
+    const consumoCentavos = orden ? aCentavos(await migaoService.calcularTotalConsumoOrden(orden.id, client)) : 0;
+
+    // Ya ordenados del más reciente al más antiguo y bloqueados.
+    const movimientos = await cajaRepo.listMovimientosPorReferenciaParaActualizar(client, "reserva_taller", reservaId);
+    // Hoy solo existen ingresos bajo esta referencia (abono + saldo). Un
+    // egreso cambiaría qué significa "lo pagado" y el reparto no lo contempla:
+    // se rechaza en vez de adivinar.
+    if (movimientos.some((m: { tipo: string }) => m.tipo !== "ingreso")) {
+      throw Errors.conflict("Este taller tiene movimientos de Caja que no son ingresos; no se puede liquidar automáticamente");
+    }
+    const totalPagadoCentavos = movimientos.reduce((acc: number, m: { monto: string }) => acc + aCentavos(m.monto), 0);
+
+    if (consumoCentavos > totalPagadoCentavos) {
+      throw Errors.conflict(
+        `El consumo de la mesa ($${consumoCentavos / 100}) supera lo pagado por el taller ($${totalPagadoCentavos / 100}). Cobra la diferencia antes de cerrar.`,
+      );
+    }
+
+    const motivoMigao = `Consumo de mesa — taller ${reserva.responsable}`;
+    const nota = `Liquidación del taller ${reserva.responsable} (reserva ${reservaId})`;
+    let restanteCentavos = consumoCentavos;
+
+    for (const mov of movimientos) {
+      const montoCentavos = aCentavos(mov.monto);
+      const fecha = fechaBogota(mov.created_at);
+      turnosTocados.add(String(mov.turno_id));
+
+      if (restanteCentavos <= 0) {
+        // Nada que descontar: el anticipo pasa entero a ingreso de Talleres.
+        const actualizado = await cajaRepo.actualizarMovimiento(mov.id, { moduloOrigenSlug: "talleres" }, client);
+        await cajaRepo.insertEdicionHistorial(
+          { movimientoId: mov.id, fecha, accion: "editado", datosAntes: mov, datosDespues: actualizado, nota, usuarioId },
+          client,
+        );
+        continue;
+      }
+
+      const deducibleCentavos = Math.min(restanteCentavos, montoCentavos);
+      const leftoverCentavos = montoCentavos - deducibleCentavos;
+
+      if (leftoverCentavos > 0) {
+        const actualizado = await cajaRepo.actualizarMovimiento(
+          mov.id,
+          { monto: leftoverCentavos / 100, moduloOrigenSlug: "talleres" },
+          client,
+        );
+        await cajaRepo.insertEdicionHistorial(
+          { movimientoId: mov.id, fecha, accion: "editado", datosAntes: mov, datosDespues: actualizado, nota, usuarioId },
+          client,
+        );
+      } else {
+        // Consumido entero: auditoría ANTES del DELETE (ver anularMovimientosPorReferencia).
+        await cajaRepo.insertEdicionHistorial(
+          {
+            movimientoId: mov.id,
+            fecha,
+            accion: "anulado",
+            datosAntes: mov,
+            datosDespues: { estado: "repartido_a_migao", referencia_entidad: "reserva_taller", referencia_id: reservaId },
+            nota,
+            usuarioId,
+          },
+          client,
+        );
+        await cajaRepo.borrarMovimiento(client, mov.id);
+      }
+
+      const nuevo = await cajaRepo.insertMovimientoDerivado(client, mov, {
+        monto: deducibleCentavos / 100,
+        moduloOrigenSlug: "migao",
+        motivo: motivoMigao,
+      });
+      await cajaRepo.insertEdicionHistorial(
+        { movimientoId: nuevo.id, fecha, accion: "creado", datosAntes: null, datosDespues: nuevo, nota, usuarioId },
+        client,
+      );
+
+      restanteCentavos -= deducibleCentavos;
+    }
+
+    // Invariante: con consumo <= pagado, el reparto siempre cubre todo el consumo.
+    if (restanteCentavos !== 0) {
+      throw new Error(`Reparto incompleto al cerrar el taller ${reservaId}: quedaron ${restanteCentavos} centavos`);
+    }
+
+    if (orden) await migaoService.cerrarOrdenSinCobro(orden.id, usuarioId, client);
+    await repo.actualizarEstado(reservaId, "cerrado", client);
+
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  // Fuera de la transacción, nunca dentro (mismo cuidado que anularVenta).
+  await cajaService.recalcularCierresSiEstanCerrados([...turnosTocados]);
+}
+
 export interface ReservaTallerResumen {
   id: string;
   fecha: string;

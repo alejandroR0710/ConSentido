@@ -221,6 +221,89 @@ export async function listMovimientosPorReferencia(referenciaEntidad: string, re
   return result.rows;
 }
 
+/** Igual que listMovimientosPorReferencia, pero dentro de una transacción y
+ *  con FOR UPDATE: bloquea las filas para que nadie las edite/anule mientras
+ *  quien llama las reparte (talleres.service.ts::cerrarTaller). Ordenadas
+ *  del más reciente al más antiguo (desempate por id). Igual que el resto
+ *  del módulo, devuelve las filas crudas: `id` (BIGINT) y `monto` (DECIMAL)
+ *  llegan como string desde el driver. */
+export async function listMovimientosPorReferenciaParaActualizar(
+  client: PoolClient,
+  referenciaEntidad: string,
+  referenciaId: string,
+) {
+  const result = await client.query(
+    `SELECT * FROM movimientos_caja
+      WHERE referencia_entidad = $1 AND referencia_id = $2
+      ORDER BY created_at DESC, id DESC
+      FOR UPDATE`,
+    [referenciaEntidad, referenciaId],
+  );
+  return result.rows;
+}
+
+/** id de un módulo por su slug, o null si no existe — para validar un slug
+ *  ANTES de usarlo en un UPDATE con COALESCE (que lo ignoraría en silencio). */
+export async function getModuloIdPorSlug(slug: string, executor: Executor = pool): Promise<number | null> {
+  const result = await executor.query(`SELECT id FROM modulos WHERE slug = $1`, [slug]);
+  return result.rowCount ? Number(result.rows[0].id) : null;
+}
+
+/** Cambia monto y/o área de un movimiento dentro de una transacción en
+ *  curso (a diferencia de actualizarMovimientoHistorico, que va por `pool`).
+ *  COALESCE: solo cambia lo que viene definido. `monto` nunca puede ser 0
+ *  (CHECK monto > 0): si lo que queda es 0, quien llama debe borrar la fila
+ *  en vez de actualizarla. `movimientoId` acepta el string crudo del BIGINT. */
+export async function actualizarMovimiento(
+  movimientoId: number | string,
+  cambios: { monto?: number; moduloOrigenSlug?: string },
+  client: PoolClient,
+) {
+  const result = await client.query(
+    `UPDATE movimientos_caja
+        SET monto = COALESCE($2, monto),
+            modulo_origen_id = COALESCE((SELECT id FROM modulos WHERE slug = $3), modulo_origen_id)
+      WHERE id = $1
+      RETURNING *`,
+    [movimientoId, cambios.monto ?? null, cambios.moduloOrigenSlug ?? null],
+  );
+  return result.rows[0];
+}
+
+/** Inserta un movimiento "hermano" de uno existente: mismo turno, tipo,
+ *  método, referencia, usuario, marca de mixto, referencia bancaria y FECHA
+ *  (`created_at` del original, no now()) — solo cambian monto, área y
+ *  motivo. Usado al repartir un pago entre áreas (cerrarTaller): la plata
+ *  entró en ese momento y por ese medio, solo se reasigna a quién le toca. */
+export async function insertMovimientoDerivado(
+  client: PoolClient,
+  original: Record<string, any>,
+  params: { monto: number; moduloOrigenSlug: string; motivo: string },
+) {
+  const result = await client.query(
+    `INSERT INTO movimientos_caja
+       (turno_id, tipo, modulo_origen_id, referencia_entidad, referencia_id, monto, metodo_pago, motivo, usuario_id,
+        es_pago_mixto, referencia_banco, created_at)
+     VALUES ($1, $2, (SELECT id FROM modulos WHERE slug = $3), $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     RETURNING *`,
+    [
+      original.turno_id,
+      original.tipo,
+      params.moduloOrigenSlug,
+      original.referencia_entidad,
+      original.referencia_id,
+      params.monto,
+      original.metodo_pago,
+      params.motivo,
+      original.usuario_id,
+      Boolean(original.es_pago_mixto),
+      original.referencia_banco ?? null,
+      original.created_at,
+    ],
+  );
+  return result.rows[0];
+}
+
 export async function borrarMovimientosPorReferencia(
   client: PoolClient,
   referenciaEntidad: string,

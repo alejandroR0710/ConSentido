@@ -109,15 +109,36 @@ export async function getReservaById(id: string): Promise<ReservaTallerDetalleRo
  * Usado por talleres.service.ts::cobrarSaldo (Tarea 5) dentro de la misma
  * transacción que el ingreso de Caja: el saldo final solo flipa el estado a
  * 'pagado' cuando de verdad cierra el pendiente (ver 0.01 de tolerancia en
- * el servicio) — nunca se marca aquí 'cerrado' (eso es Tarea 6, al abrir/cerrar
- * la mesa de Migao).
+ * el servicio). También lo usa cerrarTaller (Tarea 6) para pasar a 'cerrado',
+ * dentro de la transacción de la liquidación.
  */
 export async function actualizarEstado(
   reservaId: string,
   estado: "reservado" | "pagado" | "cerrado",
   client: PoolClient,
 ): Promise<void> {
-  await client.query(`UPDATE talleres_reservas SET estado = $2 WHERE id = $1`, [reservaId, estado]);
+  // closed_at solo se marca al pasar a 'cerrado' (Tarea 6, cerrarTaller).
+  await client.query(
+    `UPDATE talleres_reservas
+        SET estado = $2,
+            closed_at = CASE WHEN $2 = 'cerrado' THEN now() ELSE closed_at END
+      WHERE id = $1`,
+    [reservaId, estado],
+  );
+}
+
+/** Estado de la reserva leído con FOR UPDATE dentro de la transacción de
+ *  cerrarTaller: dos cierres simultáneos de la misma reserva quedan en fila
+ *  y el segundo ve 'cerrado' en vez de repartir la plata dos veces. */
+export async function bloquearReserva(
+  reservaId: string,
+  client: PoolClient,
+): Promise<ReservaTaller["estado"] | null> {
+  const result = await client.query<{ estado: ReservaTaller["estado"] }>(
+    `SELECT estado FROM talleres_reservas WHERE id = $1 FOR UPDATE`,
+    [reservaId],
+  );
+  return result.rowCount ? result.rows[0].estado : null;
 }
 
 export async function listParticipantes(reservaId: string): Promise<{ id: number; nombre: string }[]> {

@@ -3,6 +3,7 @@ import { authMiddleware } from "../../shared/middlewares/auth.middleware";
 import { requirePermission } from "../../shared/middlewares/rbac.middleware";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
+  cerrarTallerController,
   cobrarSaldoController,
   crearReservaController,
   listarReservasController,
@@ -24,4 +25,9 @@ talleresRouter.post(
   "/reservas/:id/cobrar-saldo",
   requirePermission("talleres.reservas.cobrar_saldo"),
   asyncHandler(cobrarSaldoController),
+);
+talleresRouter.post(
+  "/reservas/:id/cerrar",
+  requirePermission("talleres.reservas.cerrar"),
+  asyncHandler(cerrarTallerController),
 );

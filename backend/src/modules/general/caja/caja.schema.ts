@@ -2,7 +2,7 @@ import { z } from "zod";
 import { referenciaBancoSchema } from "../../../shared/utils/pago-mixto";
 
 const METODOS_PAGO = ["efectivo", "banco"] as const;
-const MODULO_ORIGEN_VALUES = ["insumos", "talleres", "con_sentido", "migao", "pedidos", "general", "vales"] as const;
+const MODULO_ORIGEN_VALUES = ["insumos", "talleres", "con_sentido", "migao", "pedidos", "general", "vales", "anticipos_talleres"] as const;
 
 export const abrirTurnoSchema = z.object({
   // Base declarada a mano por el cajero para el turno del día — no se hereda

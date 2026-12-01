@@ -1,0 +1,73 @@
+import { apiFetch } from "../../shared/api/client";
+
+// "mixto" no es un método real en la base (ver backend shared/utils/pago-mixto.ts):
+// es una comodidad de UI que el backend descompone en 1-2 movimientos ya con
+// método puro al guardar el ingreso en Caja. `referenciaBanco` solo lo exige
+// el backend cuando de verdad hay algo por banco (cajaService.registrarIngreso)
+// — mismo shape para el abono inicial (crearReserva) y el cobro del saldo
+// final (cobrarSaldo), ver talleres.schema.ts::pagoSchema.
+export type PagoInput =
+  | { metodoPago: "efectivo" | "banco"; monto: number; referenciaBanco?: string }
+  | { metodoPago: "mixto"; montoEfectivo: number; montoBanco: number; referenciaBanco?: string };
+
+// Ver talleres.schema.ts::crearReservaSchema. `participantes` son solo
+// nombres (string[]) al crear — el backend les asigna su propio id numérico
+// (ver ReservaTallerDetalle.participantes) recién al leer el detalle.
+export interface CrearReservaInput {
+  fecha: string; // "YYYY-MM-DD"
+  horaInicio: string; // "HH:MM"
+  horaFin: string; // "HH:MM"
+  cantidadPersonas: number;
+  responsable: string;
+  descripcion?: string;
+  montoTotal: number;
+  participantes: string[];
+  abono: PagoInput;
+}
+
+export interface ReservaTaller {
+  id: string;
+  fecha: string;
+  horaInicio: string;
+  horaFin: string;
+  responsable: string;
+  cantidadPersonas: number;
+  montoTotal: number;
+  estado: "reservado" | "pagado" | "cerrado";
+}
+
+export interface ReservaTallerDetalle extends ReservaTaller {
+  descripcion: string | null;
+  // No la usan las Tareas 7-9, pero sí el botón "Abrir mesa" de la Tarea 10
+  // (ver talleres.service.ts::ReservaTallerDetalle) — el backend siempre la
+  // manda en el JSON, aunque hoy nada acá la lea.
+  mesaId: number;
+  mesaNumero: string;
+  mesaPiso: number;
+  participantes: { id: number; nombre: string }[];
+  saldoPagado: number;
+  saldoPendiente: number;
+  // null cuando Migao todavía no abrió una orden sobre la mesa del taller.
+  ordenId: string | null;
+  consumoActual: number | null;
+}
+
+export const talleresApi = {
+  crearReserva: (input: CrearReservaInput) =>
+    apiFetch<ReservaTaller>("/talleres/reservas", { method: "POST", body: input }),
+  // Sin rango, el backend trae todo (lo que necesita un calendario que pagina
+  // en el cliente) — ver talleres.schema.ts::listarReservasQuerySchema.
+  listarReservas: (rango?: { desde: string; hasta: string }) => {
+    const params = new URLSearchParams();
+    if (rango) {
+      params.set("desde", rango.desde);
+      params.set("hasta", rango.hasta);
+    }
+    const query = params.toString();
+    return apiFetch<ReservaTaller[]>(`/talleres/reservas${query ? `?${query}` : ""}`);
+  },
+  obtenerReserva: (id: string) => apiFetch<ReservaTallerDetalle>(`/talleres/reservas/${id}`),
+  cobrarSaldo: (id: string, input: PagoInput) =>
+    apiFetch<void>(`/talleres/reservas/${id}/cobrar-saldo`, { method: "POST", body: input }),
+  cerrarTaller: (id: string) => apiFetch<void>(`/talleres/reservas/${id}/cerrar`, { method: "POST" }),
+};

@@ -232,7 +232,7 @@ export function DetalleReservaPage() {
 
   const mixtoInvalidoCobro =
     pagoSaldo.metodoPago === "mixto" && Math.abs(pagoSaldo.montoEfectivo + pagoSaldo.montoBanco - montoSaldo) > 0.01;
-  const excedeSaldo = Boolean(reserva) && montoSaldo > reserva!.saldoPendiente + 0.01;
+  const excedeSaldo = reserva ? montoSaldo > reserva.saldoPendiente + 0.01 : false;
   const puedeCobrar = montoSaldo > 0 && !excedeSaldo && !mixtoInvalidoCobro && !faltaReferenciaBanco(pagoSaldo);
 
   async function guardarCobro() {
@@ -407,7 +407,18 @@ export function DetalleReservaPage() {
               Mesa {reserva.mesaNumero}
             </h2>
 
-            {reserva.ordenId === null ? (
+            {reserva.estado === "cerrado" ? (
+              // Un taller cerrado ya liquidó y cerró su orden (cerrarTaller la deja
+              // en 'cerrada' y `ordenId` vuelve a null, igual que antes de abrirla
+              // nunca) — sin este corte, "Abrir mesa" reaparecería y, si se tocara,
+              // abriría una orden NUEVA sobre esa mesa que ningún cobro normal de
+              // Migao puede liquidar (la guarda de la Tarea 2 la rechaza) ni
+              // cerrarTaller (la reserva ya está 'cerrado') — quedaría atascada sin
+              // forma de cerrarla desde la UI.
+              <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">
+                Mesa liquidada — este taller ya quedó cerrado, su consumo no se puede modificar.
+              </p>
+            ) : reserva.ordenId === null ? (
               <>
                 <p className="mb-2 text-sm text-brand-ink/60 dark:text-brand-vanilla/60">
                   Esta mesa todavía no tiene una orden abierta en Migao. Agrega el primer producto y abre la mesa.

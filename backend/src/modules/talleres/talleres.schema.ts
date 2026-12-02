@@ -60,6 +60,14 @@ export const agregarParticipanteSchema = z.object({
 });
 export type AgregarParticipanteInput = z.infer<typeof agregarParticipanteSchema>;
 
+// `participanteId` es BIGINT (ver talleres_reserva_participantes.id) — llega
+// como string en la URL, z.coerce lo valida como entero positivo antes de
+// usarlo en la consulta (mismo patrón que migao.schema.ts::unidadesSchema
+// para itemId, otro BIGINT recibido por parámetro).
+export const participanteIdParamSchema = z.object({
+  participanteId: z.coerce.number().int().positive(),
+});
+
 const FECHA_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 // Mismo patrón que analytics.schema.ts::analyticsRangoSchema, pero acá el

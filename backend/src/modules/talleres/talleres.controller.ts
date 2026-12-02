@@ -5,6 +5,7 @@ import {
   cobrarSaldoSchema,
   crearReservaSchema,
   listarReservasQuerySchema,
+  participanteIdParamSchema,
 } from "./talleres.schema";
 import * as service from "./talleres.service";
 
@@ -44,6 +45,7 @@ export async function agregarParticipanteController(req: Request, res: Response)
 }
 
 export async function eliminarParticipanteController(req: Request, res: Response) {
-  await service.eliminarParticipante(req.params.id, Number(req.params.participanteId));
+  const { participanteId } = participanteIdParamSchema.parse(req.params);
+  await service.eliminarParticipante(req.params.id, participanteId);
   return ok(res, { eliminado: true });
 }

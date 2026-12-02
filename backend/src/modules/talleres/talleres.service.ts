@@ -5,8 +5,8 @@ import * as cajaRepo from "../general/caja/caja.repository";
 import * as cajaService from "../general/caja/caja.service";
 import * as migaoService from "../migao/migao.service";
 import * as repo from "./talleres.repository";
-import { ReservaTaller, ReservaTallerRow } from "./talleres.repository";
-import { CobrarSaldoInput, CrearReservaInput } from "./talleres.schema";
+import { ReservaTaller, ReservaTallerDetalleRow, ReservaTallerRow } from "./talleres.repository";
+import { AbrirMesaInput, AgregarConsumoInput, CobrarSaldoInput, CrearReservaInput } from "./talleres.schema";
 
 /**
  * Crea una reserva de taller en una sola transacción: la mesa dedicada (ver
@@ -15,8 +15,26 @@ import { CobrarSaldoInput, CrearReservaInput } from "./talleres.schema";
  * cualquier paso falla (p. ej. no hay turno de caja abierto, lo valida
  * cajaService.registrarIngreso), todo se revierte — incluida la mesa que se
  * acababa de crear — para no dejar una mesa de taller huérfana sin reserva.
+ *
+ * Fix 1 (revisión final): un abono que cubre el total exacto del taller
+ * (centavos exactos, sin tolerancia — es dinero real, no un pago humano
+ * comparado contra un saldo) deja la reserva en 'pagado' desde ya, en la
+ * misma transacción. Sin esto, 'reservado' se quedaría así para siempre: ni
+ * cobrarSaldo (saldoPendiente ya sería 0 o negativo) ni cerrarTaller (exige
+ * 'pagado') tendrían forma de avanzarla — y si además se abría una mesa, eso
+ * bloqueaba cajaService.cerrarTurno indefinidamente. Un abono MAYOR al total
+ * se rechaza de entrada, antes de tocar nada.
  */
 export async function crearReserva(input: CrearReservaInput, usuarioId: string): Promise<ReservaTaller> {
+  const montoAbono = input.abono.metodoPago === "mixto" ? input.abono.montoEfectivo + input.abono.montoBanco : input.abono.monto;
+  const montoTotalCentavos = aCentavos(input.montoTotal);
+  const montoAbonoCentavos = aCentavos(montoAbono);
+  if (montoAbonoCentavos > montoTotalCentavos) {
+    throw Errors.badRequest(
+      `El abono (${montoAbono}) no puede ser mayor al monto total del taller (${input.montoTotal})`,
+    );
+  }
+
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -64,6 +82,11 @@ export async function crearReserva(input: CrearReservaInput, usuarioId: string):
       client,
     );
 
+    if (montoAbonoCentavos === montoTotalCentavos) {
+      await repo.actualizarEstado(reserva.id, "pagado", client);
+      reserva.estado = "pagado";
+    }
+
     await client.query("COMMIT");
     return reserva;
   } catch (err) {
@@ -82,40 +105,58 @@ export async function crearReserva(input: CrearReservaInput, usuarioId: string):
  * de una transacción manual, igual que crearReserva (no existe un helper
  * withTransaction en el proyecto).
  *
- * El monto se valida contra `saldoPendiente` ya calculado por obtenerReserva
- * (que suma los movimientos reales de Caja, incluido un abono mixto
- * partido en 2 filas) — no se re-deriva aquí. Tolerancia de 0.01 para
- * redondeos de punto flotante, en ambos sentidos: no se acepta pagar de más,
- * y el estado solo pasa a 'pagado' cuando el pago cierra de verdad el
- * pendiente (un pago parcial, que este diseño no soporta, no debe marcar
- * 'pagado' por error).
+ * Fix 3 (revisión final): a diferencia de la primera versión, el saldo
+ * pendiente se recalcula DENTRO de la transacción, con la fila de la reserva
+ * bloqueada (`repo.bloquearReserva`, el mismo mecanismo que ya usa
+ * cerrarTaller) — sin esto, dos peticiones casi simultáneas (doble clic, dos
+ * pestañas) podían leer el mismo `saldoPendiente` desde fuera de cualquier
+ * transacción y las dos pasar el chequeo de sobrepago, cobrando de más.
+ * Tolerancia de 1 centavo para redondeos de punto flotante del número que
+ * llega del formulario, en ambos sentidos: no se acepta pagar de más, y el
+ * estado solo pasa a 'pagado' cuando el pago cierra de verdad el pendiente
+ * (un pago parcial, que este diseño no soporta, no debe marcar 'pagado' por
+ * error).
  */
 export async function cobrarSaldo(reservaId: string, input: CobrarSaldoInput, usuarioId: string): Promise<void> {
-  const reserva = await obtenerReserva(reservaId);
-  if (reserva.estado === "cerrado") throw Errors.conflict("Este taller ya está cerrado");
-
   const montoPago = input.metodoPago === "mixto" ? input.montoEfectivo + input.montoBanco : input.monto;
-  if (montoPago > reserva.saldoPendiente + 0.01) {
-    throw Errors.badRequest(`El saldo pendiente es ${reserva.saldoPendiente}, no ${montoPago}`);
-  }
+  const montoPagoCentavos = aCentavos(montoPago);
 
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+
+    const row = await repo.getReservaById(reservaId);
+    if (!row) throw Errors.notFound("Reserva de taller no encontrada");
+
+    // Bloquea la fila: una segunda petición concurrente para esta misma
+    // reserva espera aquí a que esta transacción termine, en vez de validar
+    // contra un saldoPendiente ya obsoleto.
+    const estado = await repo.bloquearReserva(reservaId, client);
+    if (estado === "cerrado") throw Errors.conflict("Este taller ya está cerrado");
+
+    const movimientos = await cajaRepo.listMovimientosPorReferenciaParaActualizar(client, "reserva_taller", reservaId);
+    const saldoPagadoCentavos = movimientos
+      .filter((m: { tipo: string }) => m.tipo === "ingreso")
+      .reduce((acc: number, m: { monto: string }) => acc + aCentavos(m.monto), 0);
+    const saldoPendienteCentavos = aCentavos(row.monto_total) - saldoPagadoCentavos;
+
+    if (montoPagoCentavos > saldoPendienteCentavos + 1) {
+      throw Errors.badRequest(`El saldo pendiente es ${saldoPendienteCentavos / 100}, no ${montoPago}`);
+    }
 
     await cajaService.registrarIngreso(
       {
         moduloOrigenSlug: "anticipos_talleres",
         referenciaEntidad: "reserva_taller",
         referenciaId: reservaId,
-        motivo: `Saldo final taller: ${reserva.responsable}`,
+        motivo: `Saldo final taller: ${row.responsable}`,
         ...input,
       },
       usuarioId,
       client,
     );
 
-    const quedaCompleto = montoPago >= reserva.saldoPendiente - 0.01;
+    const quedaCompleto = montoPagoCentavos >= saldoPendienteCentavos - 1;
     if (quedaCompleto) await repo.actualizarEstado(reservaId, "pagado", client);
 
     await client.query("COMMIT");
@@ -204,8 +245,16 @@ export async function cerrarTaller(reservaId: string, usuarioId: string): Promis
     const totalPagadoCentavos = movimientos.reduce((acc: number, m: { monto: string }) => acc + aCentavos(m.monto), 0);
 
     if (consumoCentavos > totalPagadoCentavos) {
+      // Fix 4 (revisión final): el mensaje anterior decía "cobra la
+      // diferencia antes de cerrar", pero eso ya no es posible por esta UI —
+      // con el taller en 'pagado', cobrarSaldo rechaza cualquier pago
+      // adicional (saldoPendiente es 0). La única salida real hoy es ajustar
+      // el consumo en la orden de Migao (o una corrección manual), nunca un
+      // cobro adicional desde acá.
       throw Errors.conflict(
-        `El consumo de la mesa ($${consumoCentavos / 100}) supera lo pagado por el taller ($${totalPagadoCentavos / 100}). Cobra la diferencia antes de cerrar.`,
+        `El consumo de la mesa ($${consumoCentavos / 100}) supera lo pagado por el taller ($${totalPagadoCentavos / 100}). ` +
+          `El taller ya está pagado por completo, así que esto no se resuelve cobrando un saldo adicional — hay que quitar ` +
+          `o ajustar el consumo excedente directamente en la orden de Migao (o hacer una corrección manual) antes de poder cerrar este taller.`,
       );
     }
 
@@ -278,6 +327,12 @@ export async function cerrarTaller(reservaId: string, usuarioId: string): Promis
 
     if (orden) await migaoService.cerrarOrdenSinCobro(orden.id, usuarioId, client);
     await repo.actualizarEstado(reservaId, "cerrado", client);
+    // Fix 2 (revisión final): además del estado de la reserva, deja una
+    // señal a nivel de base de datos (mesas.activo) de que esta mesa quedó
+    // permanentemente liquidada — capa extra sobre el chequeo de `estado`
+    // (ver validarMesaUsable) para que reabrirla quede bloqueada de dos
+    // formas independientes.
+    await migaoService.desactivarMesa(reserva.mesaId, client);
 
     await client.query("COMMIT");
   } catch (err) {
@@ -379,9 +434,15 @@ export async function obtenerReserva(id: string): Promise<ReservaTallerDetalle> 
   // mismo que usa pedidos.repository.ts::sumIngresosPorAreaDePedido para no
   // contar de más si algún día un saldo cobrado de más se revierte con un
   // 'egreso' bajo la misma referencia.
-  const saldoPagado = movimientos
+  //
+  // Fix 5 (revisión final): sumado en centavos enteros (mismo patrón que ya
+  // usa cerrarTaller, Tarea 6) en vez de sumar floats de los DECIMAL-como-
+  // string del driver, para no acumular un residuo de punto flotante.
+  const saldoPagadoCentavos = movimientos
     .filter((m: { tipo: string; monto: string }) => m.tipo === "ingreso")
-    .reduce((acc: number, m: { monto: string }) => acc + Number(m.monto), 0);
+    .reduce((acc: number, m: { monto: string }) => acc + aCentavos(m.monto), 0);
+  const saldoPagado = saldoPagadoCentavos / 100;
+  const saldoPendiente = (aCentavos(row.monto_total) - saldoPagadoCentavos) / 100;
 
   const ordenId = ordenActiva ? ordenActiva.id : null;
   const consumoActual = ordenActiva ? await migaoService.calcularTotalConsumoOrden(ordenActiva.id) : null;
@@ -394,8 +455,77 @@ export async function obtenerReserva(id: string): Promise<ReservaTallerDetalle> 
     mesaPiso: row.mesa_piso,
     participantes,
     saldoPagado,
-    saldoPendiente: Number(row.monto_total) - saldoPagado,
+    saldoPendiente,
     ordenId,
     consumoActual,
   };
+}
+
+/** Hoy (fecha calendario, hora Bogotá) en formato 'YYYY-MM-DD' — mismo
+ *  criterio de zona horaria que fechaBogota, pero sin partir de un
+ *  created_at: usado por la compuerta de fecha de abrirMesa/agregarConsumo
+ *  (Fix 2 de la revisión final). Comparar dos strings 'YYYY-MM-DD' con `<`
+ *  da el mismo orden que compararlos como fechas reales. */
+function hoyBogota(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Bogota" });
+}
+
+/**
+ * Valida que la mesa de esta reserva pueda usarse HOY — Fix 2 de la revisión
+ * final, las dos guardas que el diseño pedía y que ningún endpoint
+ * aplicaba todavía:
+ *  - un taller ya 'cerrado' no reabre su mesa (quedaría una orden nueva que
+ *    ningún camino de la UI puede volver a liquidar: cerrarTaller exige
+ *    'pagado', y el cobro normal de Migao la rechaza por ser mesa de
+ *    taller).
+ *  - la mesa de un taller está inactiva hasta el día de la reserva (la
+ *    especificación original, nunca antes aplicada en código).
+ */
+function validarMesaUsable(row: ReservaTallerDetalleRow): void {
+  if (row.estado === "cerrado") {
+    throw Errors.conflict("Este taller ya está cerrado — su mesa no se puede volver a abrir");
+  }
+  const hoy = hoyBogota();
+  if (hoy < row.fecha) {
+    throw Errors.conflict(`La mesa de este taller se activa el día de la reserva (${row.fecha}); hoy es ${hoy}`);
+  }
+}
+
+/**
+ * Abre la mesa dedicada de un taller en Migao — endpoint PROPIO de
+ * `talleres` (Fix 2 de la revisión final) que llama DIRECTO a
+ * migaoService.crearOrden, la misma función de servicio detrás de
+ * POST /migao/ordenes (ver migao.controller.ts::crearOrdenController), pero
+ * sin pasar por esa ruta HTTP ni por su permiso `migao.ordenes.crear`: así
+ * un cajero con solo permisos `talleres.*` puede abrir la mesa de un taller
+ * aunque no tenga (o no debiera necesitar) permisos de Migao. La mesa ya
+ * existe (se creó junto con la reserva, ver crearReserva) — crearOrden la
+ * resuelve por número/piso y solo le cuelga la orden encima.
+ */
+export async function abrirMesa(reservaId: string, input: AbrirMesaInput, usuarioId: string, rolId: number) {
+  const row = await repo.getReservaById(reservaId);
+  if (!row) throw Errors.notFound("Reserva de taller no encontrada");
+  validarMesaUsable(row);
+  return migaoService.crearOrden(usuarioId, rolId, {
+    mesaNumero: row.mesa_numero,
+    piso: row.mesa_piso,
+    numeroPersonas: row.cantidad_personas,
+    items: input.items,
+  });
+}
+
+/**
+ * Agrega un producto a la orden ya abierta de la mesa de un taller —
+ * endpoint PROPIO de `talleres` (Fix 2), mismo motivo que abrirMesa: llama
+ * DIRECTO a migaoService.agregarItem, la función de servicio detrás de
+ * POST /migao/ordenes/:id/items, sin exigir el permiso `migao.ordenes.
+ * agregar_item`.
+ */
+export async function agregarConsumo(reservaId: string, input: AgregarConsumoInput, usuarioId: string) {
+  const row = await repo.getReservaById(reservaId);
+  if (!row) throw Errors.notFound("Reserva de taller no encontrada");
+  validarMesaUsable(row);
+  const orden = await migaoService.obtenerOrdenActivaDeMesa(row.mesa_id);
+  if (!orden) throw Errors.conflict("Esta mesa todavía no tiene una orden abierta — ábrela primero");
+  return migaoService.agregarItem(orden.id, input, usuarioId);
 }

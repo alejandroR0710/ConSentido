@@ -68,6 +68,29 @@ export const participanteIdParamSchema = z.object({
   participanteId: z.coerce.number().int().positive(),
 });
 
+// Mismo shape que migao.schema.ts::agregarItemSchema (revisión final, Fix 2:
+// "abrir mesa"/"agregar consumo" de la mesa de un taller, servidos por
+// endpoints PROPIOS de `talleres` que llaman directo a
+// migaoService.crearOrden/agregarItem) — se duplica en vez de importar el
+// schema del módulo migao para no abrir una frontera schema↔schema entre
+// módulos; el resto del proyecto solo cruza vía *.service.ts.
+const itemConsumoSchema = z.object({
+  productoId: z.string().uuid(),
+  cantidad: z.number().positive(),
+  precioUnitario: z.number().nonnegative(),
+  observaciones: z.string().trim().max(300).optional(),
+});
+
+// migao.service.ts::crearOrden no admite abrir una orden vacía (su propio
+// schema exige items.min(1)) — mismo requisito acá.
+export const abrirMesaSchema = z.object({
+  items: z.array(itemConsumoSchema).min(1, "Agrega al menos un producto antes de abrir la mesa"),
+});
+export type AbrirMesaInput = z.infer<typeof abrirMesaSchema>;
+
+export const agregarConsumoSchema = itemConsumoSchema;
+export type AgregarConsumoInput = z.infer<typeof agregarConsumoSchema>;
+
 const FECHA_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 // Mismo patrón que analytics.schema.ts::analyticsRangoSchema, pero acá el

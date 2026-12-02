@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import { created, ok } from "../../shared/utils/response";
 import {
+  abrirMesaSchema,
+  agregarConsumoSchema,
   agregarParticipanteSchema,
   cobrarSaldoSchema,
   crearReservaSchema,
@@ -48,4 +50,20 @@ export async function eliminarParticipanteController(req: Request, res: Response
   const { participanteId } = participanteIdParamSchema.parse(req.params);
   await service.eliminarParticipante(req.params.id, participanteId);
   return ok(res, { eliminado: true });
+}
+
+// Fix 2 (revisión final): endpoints PROPIOS de `talleres` para abrir la mesa
+// de una reserva y agregarle consumo — llaman directo a las funciones de
+// servicio de Migao (ver talleres.service.ts::abrirMesa/agregarConsumo), sin
+// pasar por las rutas públicas de Migao ni sus permisos.
+export async function abrirMesaController(req: Request, res: Response) {
+  const data = abrirMesaSchema.parse(req.body);
+  const orden = await service.abrirMesa(req.params.id, data, req.auth!.usuarioId, req.auth!.rolId);
+  return created(res, orden);
+}
+
+export async function agregarConsumoController(req: Request, res: Response) {
+  const data = agregarConsumoSchema.parse(req.body);
+  const item = await service.agregarConsumo(req.params.id, data, req.auth!.usuarioId);
+  return created(res, item);
 }

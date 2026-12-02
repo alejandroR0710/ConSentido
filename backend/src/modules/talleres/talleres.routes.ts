@@ -3,6 +3,8 @@ import { authMiddleware } from "../../shared/middlewares/auth.middleware";
 import { requirePermission } from "../../shared/middlewares/rbac.middleware";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
+  abrirMesaController,
+  agregarConsumoController,
   agregarParticipanteController,
   cerrarTallerController,
   cobrarSaldoController,
@@ -46,4 +48,21 @@ talleresRouter.delete(
   "/reservas/:id/participantes/:participanteId",
   requirePermission("talleres.reservas.crear"),
   asyncHandler(eliminarParticipanteController),
+);
+
+// Fix 2 (revisión final): abrir/usar la mesa dedicada de la reserva, sin
+// pasar por las rutas de Migao ni sus permisos `migao.ordenes.*` — permiso
+// dedicado (`talleres.reservas.usar_mesa`, ver la migración
+// 2026-12-01_talleres_usar_mesa.sql) en vez de reusar `talleres.reservas.
+// crear`: es una acción distinta (operar la mesa de una reserva YA creada),
+// no "completar los datos de la reserva".
+talleresRouter.post(
+  "/reservas/:id/abrir-mesa",
+  requirePermission("talleres.reservas.usar_mesa"),
+  asyncHandler(abrirMesaController),
+);
+talleresRouter.post(
+  "/reservas/:id/consumo",
+  requirePermission("talleres.reservas.usar_mesa"),
+  asyncHandler(agregarConsumoController),
 );

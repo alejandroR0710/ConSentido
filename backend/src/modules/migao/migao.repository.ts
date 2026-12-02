@@ -84,8 +84,12 @@ export async function getOrCreateMesaPorNumero(numero: string, piso = 1) {
      ON CONFLICT (numero, piso) WHERE zona_id IS NULL DO NOTHING`,
     [numero, piso],
   );
+  // es_taller/activo: los necesita migao.service.ts::resolverMesaPorNumero
+  // (revisión final, Fix 2) para que crearOrdenController pueda rechazar de
+  // entrada la mesa de un taller o una ya desactivada antes de llamar a
+  // crearOrden — este SELECT ya corría igual, solo se agregaron columnas.
   const result = await pool.query(
-    `SELECT id, numero, piso, administrativa FROM mesas WHERE numero = $1 AND piso = $2 AND zona_id IS NULL LIMIT 1`,
+    `SELECT id, numero, piso, administrativa, es_taller, activo FROM mesas WHERE numero = $1 AND piso = $2 AND zona_id IS NULL LIMIT 1`,
     [numero, piso],
   );
   return result.rows[0];
@@ -114,6 +118,17 @@ export async function crearMesaTaller(params: { numero: string; capacidad: numbe
 export async function esMesaDeTaller(mesaId: number, executor: Executor = pool): Promise<boolean> {
   const result = await executor.query(`SELECT es_taller FROM mesas WHERE id = $1`, [mesaId]);
   return result.rowCount ? Boolean(result.rows[0].es_taller) : false;
+}
+
+/** Apaga `activo` dentro de una transacción en curso — usado por
+ *  talleres.service.ts::cerrarTaller (revisión final, Fix 2) para dejar,
+ *  además del `estado='cerrado'` de la reserva, una señal a nivel de base de
+ *  datos de que la mesa del taller quedó permanentemente liquidada. Recibe
+ *  `client` (nunca `pool`) porque siempre corre dentro de la misma
+ *  transacción que cierra la orden y reparte el dinero: si esa transacción
+ *  se revierte, esto se revierte con ella. */
+export async function desactivarMesa(mesaId: number, client: PoolClient): Promise<void> {
+  await client.query(`UPDATE mesas SET activo = false WHERE id = $1`, [mesaId]);
 }
 
 export async function listOrdenesAbiertas() {

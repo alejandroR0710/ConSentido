@@ -619,7 +619,18 @@ export async function cambiarMesaOrden(ordenId: string, rolId: number, input: Ca
   if (orden.estado === "cerrada" || orden.estado === "cancelada") {
     throw Errors.conflict("No se puede cambiar la mesa de una orden cerrada o cancelada");
   }
+  // Guarda del lado del servidor (revisión final, Fix 2): la orden de un
+  // taller nunca se mueve a una mesa normal (esa plata ya entró aparte por
+  // Caja como anticipo/saldo — moverla doblaría el cobro), y ninguna orden
+  // normal se mueve a la mesa dedicada de un taller (mezclaría su consumo
+  // con el de otra cuenta que cerrarTaller no sabe repartir).
+  if (orden.mesa_id !== null && (await repo.esMesaDeTaller(orden.mesa_id, pool))) {
+    throw Errors.conflict("Esta orden está en la mesa de un taller — no se le puede cambiar la mesa desde aquí");
+  }
   const mesa = await repo.getOrCreateMesaPorNumero(input.mesaNumero, input.piso);
+  if (mesa.es_taller) {
+    throw Errors.conflict("No se puede mover esta cuenta a la mesa de un taller");
+  }
   if (mesa.administrativa && !(await tienePermiso(rolId, "migao.mesas.usar_administrativa"))) {
     throw Errors.forbidden("Esta mesa es exclusiva de Root/Super Root");
   }
@@ -2001,6 +2012,11 @@ export async function cancelarOrden(ordenId: string, usuarioId: string) {
     if (!orden) throw Errors.notFound("Orden no encontrada");
     if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada y cobrada");
     if (orden.estado === "cancelada") throw Errors.conflict("Esta orden ya fue cancelada");
+    // Misma guarda que cerrarOrden/pagarItems/cerrarCobroAdministrativo/
+    // iniciarCobro/registrarAbono (revisión final, Fix 2): la mesa de un
+    // taller no se cancela por este camino — su orden se cierra sin cobro
+    // desde el módulo Talleres (cerrarOrdenSinCobro).
+    await rechazarSiMesaDeTaller(orden.mesa_id, client);
     // Ya se cobró plata real de esta cuenta (uno o más abonos) — cancelar la
     // orden acá la dejaría "sin cuenta" sin devolver ese dinero. Hay que
     // anular la venta desde Caja General (caja.service.ts::anularVenta), que
@@ -2302,4 +2318,21 @@ export async function cerrarOrdenSinCobro(ordenId: string, usuarioId: string, cl
   notificarAlertasInventario(alertasInventario);
 
   await repo.cerrarOrdenEstado(client, ordenId);
+}
+
+/**
+ * Resuelve (o crea) una mesa por número+piso SIN abrir ninguna orden —
+ * usado por migao.controller.ts::crearOrdenController (revisión final, Fix
+ * 2) para rechazar de entrada la mesa de un taller o una mesa desactivada
+ * antes de llamar a crearOrden. Es el mismo lookup que crearOrden ya hace
+ * internamente (llamarlo dos veces es inocuo: getOrCreateMesaPorNumero es
+ * idempotente — ON CONFLICT DO NOTHING).
+ */
+export async function resolverMesaPorNumero(numero: string, piso = 1) {
+  return repo.getOrCreateMesaPorNumero(numero, piso);
+}
+
+/** Envoltorio delgado sobre repo.desactivarMesa — ver su comentario. */
+export async function desactivarMesa(mesaId: number, client: PoolClient): Promise<void> {
+  return repo.desactivarMesa(mesaId, client);
 }

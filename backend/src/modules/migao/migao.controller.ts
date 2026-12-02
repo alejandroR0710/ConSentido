@@ -141,6 +141,20 @@ export async function obtenerResumenDiarioIngresosController(_req: Request, res:
 
 export async function crearOrdenController(req: Request, res: Response) {
   const data = crearOrdenSchema.parse(req.body);
+  // Guarda del lado del servidor (revisión final, Fix 2): esta ruta pública
+  // nunca abre la mesa de un taller (su orden se abre desde el módulo
+  // Talleres, llamando a service.crearOrden directo, sin pasar por este
+  // controller) ni una mesa ya desactivada (p. ej. la de un taller ya
+  // cerrado y liquidado — ver talleres.service.ts::cerrarTaller). Cierra el
+  // hueco de "escribir a mano el número TLR- de una mesa" para cualquier
+  // camino que llegue a esta ruta, sin importar el permiso que tenga.
+  const mesa = await service.resolverMesaPorNumero(data.mesaNumero, data.piso);
+  if (mesa.es_taller) {
+    throw Errors.conflict("Esta es la mesa de un taller — se abre desde el módulo de Talleres, no aquí");
+  }
+  if (!mesa.activo) {
+    throw Errors.conflict("Esta mesa está desactivada");
+  }
   const orden = await service.crearOrden(req.auth!.usuarioId, req.auth!.rolId, data);
   return created(res, orden);
 }

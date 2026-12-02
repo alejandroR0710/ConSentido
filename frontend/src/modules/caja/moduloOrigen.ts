@@ -24,9 +24,16 @@ export const MODULOS_ORIGEN: { value: ModuloOrigenSlug; label: string; icon: str
   { value: "general", label: "General", icon: "📊" },
 ];
 
-export const LABEL_POR_MODULO_SLUG: Record<string, string> = Object.fromEntries(
-  MODULOS_ORIGEN.map((m) => [m.value, m.label]),
-);
+export const LABEL_POR_MODULO_SLUG: Record<string, string> = {
+  ...Object.fromEntries(MODULOS_ORIGEN.map((m) => [m.value, m.label])),
+  // "anticipos_talleres" (como "vales") no es seleccionable en los
+  // formularios — el backend lo asigna solo al abono/saldo de una reserva de
+  // Talleres (ver talleres.service.ts::crearReserva/cobrarSaldo), nunca algo
+  // que un cajero elija a mano. Solo necesita una etiqueta legible para que
+  // los desgloses/impresos de Caja no muestren el slug crudo mientras la
+  // reserva no se cierra (cerrarTaller lo reclasifica a "talleres"/"migao").
+  anticipos_talleres: "Anticipos de Talleres",
+};
 
 /** Agrupa movimientos de un tipo (ingreso/egreso) sumando por su origen (área
  *  o categoría de gasto), para mostrar de qué se compone el total — no solo

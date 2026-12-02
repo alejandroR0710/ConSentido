@@ -51,10 +51,15 @@ interface ItemBorrador {
  * La mesa de un taller NUNCA aparece en el plano normal de Migao (es_taller,
  * ver MeseroPage/EditorMesasPage) ni se cobra desde /migao (guarda real del
  * backend, Tarea 2) — esta página es el único lugar donde se abre su orden y
- * se le agregan productos, reutilizando las mismas primitivas de Migao que
- * usa cualquier mesero (migaoApi.crearOrden/agregarItem), nunca una ruta
- * nueva. El dinero del taller se cobra aparte por Caja (abono + saldo); al
- * cerrar, `talleresApi.cerrarTaller` reparte ese dinero entre Talleres y
+ * se le agregan productos. Desde la revisión final (Fix 2), esto ya NO llama
+ * a migaoApi.crearOrden/agregarItem directo: pasa por endpoints PROPIOS de
+ * `talleres` (talleresApi.abrirMesa/agregarConsumo), que internamente llaman
+ * a esas mismas funciones de servicio de Migao, pero gateados solo por
+ * permisos `talleres.*` (así un cajero sin permisos de Migao puede igual
+ * operar la mesa de un taller) y con las guardas propias del taller
+ * (cerrado / antes de la fecha de la reserva) aplicadas del lado del
+ * servidor. El dinero del taller se cobra aparte por Caja (abono + saldo);
+ * al cerrar, `talleresApi.cerrarTaller` reparte ese dinero entre Talleres y
  * Migao según lo que de verdad se consumió.
  */
 export function DetalleReservaPage() {
@@ -148,11 +153,12 @@ export function DetalleReservaPage() {
 
   // --- Mesa: abrir y agregar consumo ------------------------------------
 
-  // Mientras `ordenId` sea null, migaoApi.crearOrden exige al menos un
-  // producto en el pedido (no existe una forma de "abrir mesa vacía" en
-  // Migao) — por eso el selector arma un borrador local primero, y "Abrir
-  // mesa" recién crea la orden real con esos productos ya adentro, igual
-  // que un mesero armando una orden nueva en /mesero.
+  // Mientras `ordenId` sea null, talleresApi.abrirMesa exige al menos un
+  // producto en el pedido (por dentro llama a migaoService.crearOrden, que
+  // no admite "abrir mesa vacía") — por eso el selector arma un borrador
+  // local primero, y "Abrir mesa" recién crea la orden real con esos
+  // productos ya adentro, igual que un mesero armando una orden nueva en
+  // /mesero.
   function manejarSeleccionProducto(producto: Producto, cantidad: number, observaciones?: string) {
     if (!reserva) return;
     if (reserva.ordenId === null) {
@@ -177,23 +183,23 @@ export function DetalleReservaPage() {
   }
 
   async function abrirMesa() {
-    if (!reserva || borradorItems.length === 0) return;
+    if (!reserva || !id || borradorItems.length === 0) return;
     setAbriendoMesa(true);
     setError(null);
     try {
-      // Mismo endpoint que usa cualquier mesero en /mesero para abrir una
-      // mesa (migaoApi.crearOrden) — la mesa ya existe (se creó junto con la
-      // reserva, Tarea 3), así que esto solo le cuelga la orden encima.
-      await migaoApi.crearOrden(
-        reserva.mesaNumero,
+      // Endpoint PROPIO de `talleres` (Fix 2 de la revisión final) — por
+      // dentro llama a la misma función de servicio de Migao que usa
+      // cualquier mesero al abrir una mesa, pero sin exigir que el cajero
+      // además tenga permisos de Migao. La mesa ya existe (se creó junto con
+      // la reserva, Tarea 3), así que esto solo le cuelga la orden encima.
+      await talleresApi.abrirMesa(
+        id,
         borradorItems.map((i) => ({
           productoId: i.producto.id,
           cantidad: i.cantidad,
           precioUnitario: Number(i.producto.precio),
           observaciones: i.observaciones,
         })),
-        reserva.cantidadPersonas,
-        reserva.mesaPiso,
       );
       setBorradorItems([]);
       await cargar();
@@ -205,13 +211,18 @@ export function DetalleReservaPage() {
   }
 
   async function agregarProductoAOrden(producto: Producto, cantidad: number, observaciones?: string) {
-    if (!reserva?.ordenId) return;
+    if (!reserva?.ordenId || !id) return;
     setAgregandoProductoId(producto.id);
     setError(null);
     try {
-      // Mismo endpoint que usa cualquier mesero para agregar un producto a
-      // una orden abierta (migaoApi.agregarItem) — nunca uno nuevo.
-      await migaoApi.agregarItem(reserva.ordenId, producto.id, cantidad, Number(producto.precio), observaciones);
+      // Mismo motivo que abrirMesa: endpoint propio de `talleres`, nunca
+      // migaoApi.agregarItem directo.
+      await talleresApi.agregarConsumo(id, {
+        productoId: producto.id,
+        cantidad,
+        precioUnitario: Number(producto.precio),
+        observaciones,
+      });
       await cargar();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "No se pudo agregar el producto");
@@ -234,6 +245,16 @@ export function DetalleReservaPage() {
     pagoSaldo.metodoPago === "mixto" && Math.abs(pagoSaldo.montoEfectivo + pagoSaldo.montoBanco - montoSaldo) > 0.01;
   const excedeSaldo = reserva ? montoSaldo > reserva.saldoPendiente + 0.01 : false;
   const puedeCobrar = montoSaldo > 0 && !excedeSaldo && !mixtoInvalidoCobro && !faltaReferenciaBanco(pagoSaldo);
+
+  // Fix 4 (revisión final): aviso en la sección de la mesa antes de que el
+  // consumo llegue a superar lo pagado (saldoPagado) — para esta reserva,
+  // cerrarTaller no acepta un excedente y, con el taller ya 'pagado',
+  // cobrarSaldo tampoco admite un pago adicional para cubrirlo.
+  const consumoParaAviso = reserva && reserva.ordenId != null ? reserva.consumoActual ?? 0 : 0;
+  const excedeConsumo = Boolean(reserva && reserva.ordenId != null && consumoParaAviso > reserva.saldoPagado + 0.01);
+  const cercaDeExcederConsumo = Boolean(
+    reserva && reserva.ordenId != null && reserva.saldoPagado > 0 && consumoParaAviso >= reserva.saldoPagado * 0.9,
+  );
 
   async function guardarCobro() {
     if (!id || !puedeCobrar) return;
@@ -266,7 +287,11 @@ export function DetalleReservaPage() {
     const consumo = reserva.consumoActual ?? 0;
     const aviso =
       `Vas a cerrar el taller de ${reserva.responsable}.\n\n` +
-      `Esto reparte lo ya cobrado (${formatMoney(reserva.montoTotal)}) entre Talleres y Migao según el consumo ` +
+      // Fix 5 (revisión final): lo que se reparte es lo que de verdad se
+      // cobró (saldoPagado), no el monto total que debía cobrarse
+      // (montoTotal) — con Fix 1 ambos quedan iguales en el caso normal,
+      // pero el campo correcto a mostrar siempre es el ya cobrado.
+      `Esto reparte lo ya cobrado (${formatMoney(reserva.saldoPagado)}) entre Talleres y Migao según el consumo ` +
       `real de la mesa (${formatMoney(consumo)}), cierra la orden de Migao, y NO se puede deshacer desde esta pantalla.\n\n` +
       `¿Cerrar el taller?`;
     if (!confirm(aviso)) return;
@@ -467,10 +492,26 @@ export function DetalleReservaPage() {
               </>
             ) : (
               <>
-                <div className="mb-3 flex justify-between text-sm font-semibold">
+                <div className="mb-1 flex justify-between text-sm font-semibold">
                   <span>Consumo actual</span>
                   <span>{formatMoney(reserva.consumoActual ?? 0)}</span>
                 </div>
+                {/* Fix 4 (revisión final): avisar ANTES de que intenten cerrar y
+                    choquen con el error de "cerrarTaller" — una vez el consumo
+                    supera lo pagado, cerrar el taller ya no se puede resolver
+                    cobrando un saldo adicional (ver el mensaje de cerrarTaller). */}
+                {excedeConsumo && (
+                  <p className="mb-3 rounded-md border border-red-400 bg-red-50 px-2 py-1 text-xs font-medium text-red-700 dark:border-red-600 dark:bg-red-950/20 dark:text-red-400">
+                    ⚠️ El consumo ya supera lo pagado por este taller — no se va a poder cerrar hasta ajustar el
+                    consumo excedente en la orden de Migao.
+                  </p>
+                )}
+                {!excedeConsumo && cercaDeExcederConsumo && (
+                  <p className="mb-3 rounded-md border border-amber-400 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 dark:border-amber-600 dark:bg-amber-950/20 dark:text-amber-400">
+                    ⚠️ El consumo se está acercando a lo pagado por este taller.
+                  </p>
+                )}
+                {!excedeConsumo && !cercaDeExcederConsumo && <div className="mb-2" />}
                 <button
                   onClick={() => setSelectorAbierto(true)}
                   className="w-full rounded-md bg-brand-green-700 px-4 py-2 text-sm font-semibold text-brand-vanilla hover:bg-brand-green-600"

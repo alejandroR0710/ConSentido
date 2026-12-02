@@ -335,6 +335,11 @@ export function MeseroPage() {
 
   const totalBorrador = borradorItems.reduce((acc, i) => acc + i.cantidad * Number(i.producto.precio), 0);
   const ordenActual = ordenes.find((o) => o.id === ordenSeleccionadaId);
+  // Fix 2 (revisión final): la vista "lista" (la de por defecto) todavía no
+  // filtraba la mesa de un taller — solo "plano" y la lista de destino de
+  // "cambiar mesa" se filtraron en la Tarea 2. La orden de un taller se
+  // maneja exclusivamente desde el módulo Talleres (DetalleReservaPage).
+  const ordenesVisibles = ordenes.filter((o) => !o.mesa_es_taller);
 
   return (
     <div className="flex flex-col gap-6">
@@ -393,12 +398,12 @@ export function MeseroPage() {
 
       {vista === "lista" && (
         <div className="flex flex-col gap-2">
-          {ordenes.length === 0 ? (
+          {ordenesVisibles.length === 0 ? (
             <p className="rounded-lg border border-brand-vanilla-dark p-8 text-center text-brand-ink/60 dark:border-brand-green-700">
               No hay órdenes abiertas. Crea una con "+ Nueva orden".
             </p>
           ) : (
-            ordenes.map((o) => {
+            ordenesVisibles.map((o) => {
               const estadoCocina = estadoAgregadoOrden(o.id, itemsActivos);
               const area = areaDeMesa(o.mesa_piso);
               return (

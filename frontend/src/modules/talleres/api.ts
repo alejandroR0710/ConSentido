@@ -59,6 +59,18 @@ export interface ReservaTallerCreada {
   closed_at: string | null;
 }
 
+// Mismo shape que migao/api.ts (el ítem que se agrega a una orden) — ver
+// backend talleres.schema.ts::itemConsumoSchema (Fix 2 de la revisión
+// final): los endpoints de "abrir mesa"/"agregar consumo" son PROPIOS de
+// `talleres`, no de Migao, por eso este tipo se declara acá en vez de
+// importarlo de migao/api.ts.
+export interface ItemConsumoInput {
+  productoId: string;
+  cantidad: number;
+  precioUnitario: number;
+  observaciones?: string;
+}
+
 export interface ReservaTallerDetalle extends ReservaTaller {
   descripcion: string | null;
   // No la usan las Tareas 7-9, pero sí el botón "Abrir mesa" de la Tarea 10
@@ -103,5 +115,20 @@ export const talleresApi = {
   eliminarParticipante: (reservaId: string, participanteId: number) =>
     apiFetch<{ eliminado: boolean }>(`/talleres/reservas/${reservaId}/participantes/${participanteId}`, {
       method: "DELETE",
+    }),
+  // Fix 2 (revisión final): endpoints PROPIOS de `talleres` para abrir la
+  // mesa de la reserva y agregarle consumo — reemplazan las llamadas
+  // directas a migaoApi.crearOrden/agregarItem que usaba DetalleReservaPage
+  // antes de este fix (ver su comentario ahí). Internamente el backend llama
+  // a la misma función de servicio de Migao, pero sin exigir sus permisos.
+  abrirMesa: (reservaId: string, items: ItemConsumoInput[]) =>
+    apiFetch<{ id: string; comensal_numero: number; alertasInventario: string[] }>(
+      `/talleres/reservas/${reservaId}/abrir-mesa`,
+      { method: "POST", body: { items } },
+    ),
+  agregarConsumo: (reservaId: string, item: ItemConsumoInput) =>
+    apiFetch<{ id: string; alertasInventario: string[] }>(`/talleres/reservas/${reservaId}/consumo`, {
+      method: "POST",
+      body: item,
     }),
 };

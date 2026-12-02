@@ -96,6 +96,13 @@ export function NuevaReservaTallerModal({ onClose, onCreated }: NuevaReservaTall
 
   const mixtoInvalido = pago.metodoPago === "mixto" && Math.abs(pago.montoEfectivo + pago.montoBanco - montoAbono) > 0.01;
 
+  // Fix 1 (revisión final): el backend rechaza un abono mayor al total
+  // (centavos exactos, sin tolerancia — ver talleres.service.ts::crearReserva)
+  // — se replica acá para que el formulario ni siquiera intente guardarlo.
+  // Redondeado a centavos para no marcar "excede" por un residuo de punto
+  // flotante cuando en realidad son iguales (ej. 100.1 - 100.1).
+  const excedeMontoTotal = Math.round(montoAbono * 100) > Math.round(montoTotal * 100);
+
   const puedeGuardar =
     Boolean(fecha) &&
     Boolean(horaInicio) &&
@@ -105,6 +112,7 @@ export function NuevaReservaTallerModal({ onClose, onCreated }: NuevaReservaTall
     responsable.trim().length > 0 &&
     montoTotal > 0 &&
     montoAbono > 0 &&
+    !excedeMontoTotal &&
     !mixtoInvalido &&
     !faltaReferenciaBanco(pago);
 
@@ -271,7 +279,12 @@ export function NuevaReservaTallerModal({ onClose, onCreated }: NuevaReservaTall
         onChange={setMontoAbono}
         className="mb-3 w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
       />
-      {montoTotal > 0 && montoAbono > 0 && montoAbono < montoTotal && (
+      {excedeMontoTotal && (
+        <p className="mb-3 text-xs font-medium text-red-600 dark:text-red-400">
+          El abono no puede ser mayor al monto total del taller.
+        </p>
+      )}
+      {!excedeMontoTotal && montoTotal > 0 && montoAbono > 0 && montoAbono < montoTotal && (
         <p className="mb-3 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
           Saldo pendiente tras este abono: {formatMoney(montoTotal - montoAbono)}
         </p>

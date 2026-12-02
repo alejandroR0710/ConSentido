@@ -37,6 +37,7 @@ import { RecetarioVerPage } from "./modules/recetario/pages/RecetarioVerPage";
 import { DetalleValePage } from "./modules/vales/pages/DetalleValePage";
 import { ValesPage } from "./modules/vales/pages/ValesPage";
 import { CalculadoraVelasPage } from "./modules/velas/pages/CalculadoraVelasPage";
+import { TalleresPage } from "./modules/talleres/pages/TalleresPage";
 import { RequireAuth } from "./shared/auth/RequireAuth";
 import { AppShell } from "./shared/layout/AppShell";
 
@@ -62,6 +63,7 @@ export default function App() {
         <Route path="/con-sentido/inventario" element={<InventarioConSentidoPage />} />
         <Route path="/con-sentido/velas" element={<CalculadoraVelasPage />} />
         <Route path="/con-sentido/concreto" element={<CalculadoraConcretoPage />} />
+        <Route path="/talleres" element={<TalleresPage />} />
         <Route path="/insumos" element={<InsumosListPage />} />
         <Route path="/mesero" element={<MeseroPage />} />
         <Route path="/mesero/historial" element={<MeseroHistorialPage />} />

@@ -1,4 +1,6 @@
-import { pool, PoolClient } from "../../shared/db/pool";
+import { Pool, PoolClient, pool } from "../../shared/db/pool";
+
+type Executor = Pool | PoolClient;
 
 export interface ReservaTaller {
   id: string;
@@ -55,11 +57,34 @@ export async function crearReserva(
   return result.rows[0];
 }
 
-export async function agregarParticipante(reservaId: string, nombre: string, client: PoolClient): Promise<void> {
-  await client.query(`INSERT INTO talleres_reserva_participantes (reserva_id, nombre) VALUES ($1, $2)`, [
-    reservaId,
-    nombre,
-  ]);
+/**
+ * `executor` por defecto es `pool` (fuera de transacción): además de
+ * crearReserva (Tarea 3, que sí pasa el `client` de su propia transacción),
+ * la Tarea 10 la usa suelta para agregar un participante a una reserva ya
+ * existente, sin necesitar abrir una transacción para un solo INSERT.
+ */
+export async function agregarParticipante(
+  reservaId: string,
+  nombre: string,
+  executor: Executor = pool,
+): Promise<{ id: number; nombre: string }> {
+  const result = await executor.query<{ id: string; nombre: string }>(
+    `INSERT INTO talleres_reserva_participantes (reserva_id, nombre) VALUES ($1, $2) RETURNING id, nombre`,
+    [reservaId, nombre],
+  );
+  return { id: Number(result.rows[0].id), nombre: result.rows[0].nombre };
+}
+
+/** Quita un participante de una reserva — Tarea 10 (editor de participantes
+ *  del detalle). Filtra también por `reservaId` (no solo por `id`) para que
+ *  no se pueda borrar por error el participante de OTRA reserva adivinando
+ *  su id numérico. */
+export async function eliminarParticipante(reservaId: string, participanteId: number): Promise<boolean> {
+  const result = await pool.query(
+    `DELETE FROM talleres_reserva_participantes WHERE id = $1 AND reserva_id = $2`,
+    [participanteId, reservaId],
+  );
+  return result.rowCount > 0;
 }
 
 export interface ReservaTallerRow extends ReservaTaller {

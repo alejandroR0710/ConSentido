@@ -1,0 +1,516 @@
+import { useEffect, useState } from "react";
+import { useParams } from "react-router-dom";
+import { ApiError } from "../../../shared/api/client";
+import { BotonVolver } from "../../../shared/components/BotonVolver";
+import { Modal } from "../../../shared/components/Modal";
+import { MoneyInput } from "../../../shared/components/MoneyInput";
+import {
+  SelectorMetodoPago,
+  faltaReferenciaBanco,
+  referenciaBancoPayload,
+  type MetodoPagoValor,
+} from "../../../shared/components/SelectorMetodoPago";
+import { formatMoney } from "../../../shared/format/money";
+import { useRegistrarRefresco } from "../../../shared/refresh/RefrescoContext";
+import { migaoApi, type Producto } from "../../migao/api";
+import { SelectorProductoModal } from "../../migao/components/SelectorProductoModal";
+import { talleresApi, type PagoInput, type ReservaTallerDetalle } from "../api";
+
+// Mismos colores/etiquetas que TalleresPage.tsx (ESTILO_ESTADO/ETIQUETA_ESTADO)
+// — se duplican acá en vez de exportarlos de allá porque son dos archivos sin
+// relación de dependencia entre sí, no vale la pena acoplarlos por 6 líneas.
+const ESTILO_ESTADO: Record<ReservaTallerDetalle["estado"], string> = {
+  reservado: "bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400",
+  pagado: "bg-blue-100 text-blue-700 dark:bg-blue-950/30 dark:text-blue-400",
+  cerrado: "bg-brand-green-100 text-brand-green-700 dark:bg-brand-green-700/30 dark:text-brand-vanilla",
+};
+
+const ETIQUETA_ESTADO: Record<ReservaTallerDetalle["estado"], string> = {
+  reservado: "Reservado",
+  pagado: "Pagado",
+  cerrado: "Cerrado",
+};
+
+/** `fecha` es un DATE puro ('YYYY-MM-DD') — mismo truco que TalleresPage.tsx
+ *  para no correrse un día por la conversión a UTC. */
+function formatearFecha(fecha: string): string {
+  const [anio, mes, dia] = fecha.split("-").map(Number);
+  return new Date(anio, mes - 1, dia).toLocaleDateString("es", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+interface ItemBorrador {
+  producto: Producto;
+  cantidad: number;
+  observaciones?: string;
+}
+
+/**
+ * Detalle de una reserva de taller: participantes, saldo pendiente, la mesa
+ * dedicada (abrirla en Migao y agregarle consumo) y el cierre final.
+ *
+ * La mesa de un taller NUNCA aparece en el plano normal de Migao (es_taller,
+ * ver MeseroPage/EditorMesasPage) ni se cobra desde /migao (guarda real del
+ * backend, Tarea 2) — esta página es el único lugar donde se abre su orden y
+ * se le agregan productos, reutilizando las mismas primitivas de Migao que
+ * usa cualquier mesero (migaoApi.crearOrden/agregarItem), nunca una ruta
+ * nueva. El dinero del taller se cobra aparte por Caja (abono + saldo); al
+ * cerrar, `talleresApi.cerrarTaller` reparte ese dinero entre Talleres y
+ * Migao según lo que de verdad se consumió.
+ */
+export function DetalleReservaPage() {
+  const { id } = useParams<{ id: string }>();
+  const [reserva, setReserva] = useState<ReservaTallerDetalle | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Participantes.
+  const [nuevoParticipante, setNuevoParticipante] = useState("");
+  const [guardandoParticipante, setGuardandoParticipante] = useState(false);
+  const [eliminandoParticipanteId, setEliminandoParticipanteId] = useState<number | null>(null);
+
+  // Mesa: catálogo para el selector + borrador (solo mientras ordenId es
+  // null, ver abrirMesa) + estado de las llamadas a Migao.
+  const [productos, setProductos] = useState<Producto[]>([]);
+  const [selectorAbierto, setSelectorAbierto] = useState(false);
+  const [agregandoProductoId, setAgregandoProductoId] = useState<string | null>(null);
+  const [borradorItems, setBorradorItems] = useState<ItemBorrador[]>([]);
+  const [abriendoMesa, setAbriendoMesa] = useState(false);
+
+  // Cobrar saldo.
+  const [cobrarSaldoAbierto, setCobrarSaldoAbierto] = useState(false);
+  const [montoSaldo, setMontoSaldo] = useState(0);
+  const [pagoSaldo, setPagoSaldo] = useState<MetodoPagoValor>({ metodoPago: "efectivo" });
+  const [guardandoCobro, setGuardandoCobro] = useState(false);
+  const [errorCobro, setErrorCobro] = useState<string | null>(null);
+
+  // Cerrar taller.
+  const [cerrando, setCerrando] = useState(false);
+
+  async function cargar() {
+    if (!id) return;
+    try {
+      setReserva(await talleresApi.obtenerReserva(id));
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo cargar la reserva");
+    }
+  }
+
+  async function cargarProductos() {
+    try {
+      setProductos(await migaoApi.listarProductos());
+    } catch {
+      /* el buscador de productos simplemente queda vacío */
+    }
+  }
+
+  useEffect(() => {
+    cargar();
+    cargarProductos();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  useRegistrarRefresco(async () => {
+    await Promise.all([cargar(), cargarProductos()]);
+  });
+
+  // --- Participantes ---------------------------------------------------
+
+  async function agregarParticipante() {
+    if (!id) return;
+    const nombre = nuevoParticipante.trim();
+    if (!nombre) return;
+    setGuardandoParticipante(true);
+    setError(null);
+    try {
+      await talleresApi.agregarParticipante(id, nombre);
+      setNuevoParticipante("");
+      await cargar();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo agregar el participante");
+    } finally {
+      setGuardandoParticipante(false);
+    }
+  }
+
+  async function eliminarParticipante(participanteId: number) {
+    if (!id) return;
+    setEliminandoParticipanteId(participanteId);
+    setError(null);
+    try {
+      await talleresApi.eliminarParticipante(id, participanteId);
+      await cargar();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo quitar el participante");
+    } finally {
+      setEliminandoParticipanteId(null);
+    }
+  }
+
+  // --- Mesa: abrir y agregar consumo ------------------------------------
+
+  // Mientras `ordenId` sea null, migaoApi.crearOrden exige al menos un
+  // producto en el pedido (no existe una forma de "abrir mesa vacía" en
+  // Migao) — por eso el selector arma un borrador local primero, y "Abrir
+  // mesa" recién crea la orden real con esos productos ya adentro, igual
+  // que un mesero armando una orden nueva en /mesero.
+  function manejarSeleccionProducto(producto: Producto, cantidad: number, observaciones?: string) {
+    if (!reserva) return;
+    if (reserva.ordenId === null) {
+      setBorradorItems((actual) => {
+        const idx = !observaciones
+          ? actual.findIndex((i) => i.producto.id === producto.id && !i.observaciones)
+          : -1;
+        if (idx >= 0) {
+          const copia = [...actual];
+          copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantidad };
+          return copia;
+        }
+        return [...actual, { producto, cantidad, observaciones }];
+      });
+      return;
+    }
+    agregarProductoAOrden(producto, cantidad, observaciones);
+  }
+
+  function quitarDelBorrador(index: number) {
+    setBorradorItems((actual) => actual.filter((_, i) => i !== index));
+  }
+
+  async function abrirMesa() {
+    if (!reserva || borradorItems.length === 0) return;
+    setAbriendoMesa(true);
+    setError(null);
+    try {
+      // Mismo endpoint que usa cualquier mesero en /mesero para abrir una
+      // mesa (migaoApi.crearOrden) — la mesa ya existe (se creó junto con la
+      // reserva, Tarea 3), así que esto solo le cuelga la orden encima.
+      await migaoApi.crearOrden(
+        reserva.mesaNumero,
+        borradorItems.map((i) => ({
+          productoId: i.producto.id,
+          cantidad: i.cantidad,
+          precioUnitario: Number(i.producto.precio),
+          observaciones: i.observaciones,
+        })),
+        reserva.cantidadPersonas,
+        reserva.mesaPiso,
+      );
+      setBorradorItems([]);
+      await cargar();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo abrir la mesa");
+    } finally {
+      setAbriendoMesa(false);
+    }
+  }
+
+  async function agregarProductoAOrden(producto: Producto, cantidad: number, observaciones?: string) {
+    if (!reserva?.ordenId) return;
+    setAgregandoProductoId(producto.id);
+    setError(null);
+    try {
+      // Mismo endpoint que usa cualquier mesero para agregar un producto a
+      // una orden abierta (migaoApi.agregarItem) — nunca uno nuevo.
+      await migaoApi.agregarItem(reserva.ordenId, producto.id, cantidad, Number(producto.precio), observaciones);
+      await cargar();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo agregar el producto");
+    } finally {
+      setAgregandoProductoId(null);
+    }
+  }
+
+  // --- Cobrar saldo ------------------------------------------------------
+
+  function abrirCobroSaldo() {
+    if (!reserva) return;
+    setMontoSaldo(reserva.saldoPendiente);
+    setPagoSaldo({ metodoPago: "efectivo" });
+    setErrorCobro(null);
+    setCobrarSaldoAbierto(true);
+  }
+
+  const mixtoInvalidoCobro =
+    pagoSaldo.metodoPago === "mixto" && Math.abs(pagoSaldo.montoEfectivo + pagoSaldo.montoBanco - montoSaldo) > 0.01;
+  const excedeSaldo = Boolean(reserva) && montoSaldo > reserva!.saldoPendiente + 0.01;
+  const puedeCobrar = montoSaldo > 0 && !excedeSaldo && !mixtoInvalidoCobro && !faltaReferenciaBanco(pagoSaldo);
+
+  async function guardarCobro() {
+    if (!id || !puedeCobrar) return;
+    setGuardandoCobro(true);
+    setErrorCobro(null);
+    try {
+      const input: PagoInput =
+        pagoSaldo.metodoPago === "mixto"
+          ? {
+              metodoPago: "mixto",
+              montoEfectivo: pagoSaldo.montoEfectivo,
+              montoBanco: pagoSaldo.montoBanco,
+              ...referenciaBancoPayload(pagoSaldo),
+            }
+          : { metodoPago: pagoSaldo.metodoPago, monto: montoSaldo, ...referenciaBancoPayload(pagoSaldo) };
+      await talleresApi.cobrarSaldo(id, input);
+      setCobrarSaldoAbierto(false);
+      await cargar();
+    } catch (err) {
+      setErrorCobro(err instanceof ApiError ? err.message : "No se pudo cobrar el saldo");
+    } finally {
+      setGuardandoCobro(false);
+    }
+  }
+
+  // --- Cerrar taller -------------------------------------------------------
+
+  async function cerrarTaller() {
+    if (!id || !reserva) return;
+    const consumo = reserva.consumoActual ?? 0;
+    const aviso =
+      `Vas a cerrar el taller de ${reserva.responsable}.\n\n` +
+      `Esto reparte lo ya cobrado (${formatMoney(reserva.montoTotal)}) entre Talleres y Migao según el consumo ` +
+      `real de la mesa (${formatMoney(consumo)}), cierra la orden de Migao, y NO se puede deshacer desde esta pantalla.\n\n` +
+      `¿Cerrar el taller?`;
+    if (!confirm(aviso)) return;
+    setCerrando(true);
+    setError(null);
+    try {
+      await talleresApi.cerrarTaller(id);
+      await cargar();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo cerrar el taller");
+    } finally {
+      setCerrando(false);
+    }
+  }
+
+  if (error && !reserva) return <p className="text-sm text-red-600">{error}</p>;
+  if (!reserva) return <p className="text-center text-brand-ink/60 dark:text-brand-vanilla/60">Cargando...</p>;
+
+  const totalBorrador = borradorItems.reduce((acc, i) => acc + i.cantidad * Number(i.producto.precio), 0);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div>
+        <BotonVolver to="/talleres" />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-xl font-semibold text-brand-green-700 dark:text-brand-vanilla">
+            Taller de {reserva.responsable}
+          </h1>
+          <span className={`rounded px-2 py-1 text-xs font-medium ${ESTILO_ESTADO[reserva.estado]}`}>
+            {ETIQUETA_ESTADO[reserva.estado]}
+          </span>
+        </div>
+        <p className="text-sm text-brand-ink/70 dark:text-brand-vanilla/70">
+          {formatearFecha(reserva.fecha)} · {reserva.horaInicio.slice(0, 5)}–{reserva.horaFin.slice(0, 5)} · 👥{" "}
+          {reserva.cantidadPersonas} · Mesa {reserva.mesaNumero}
+        </p>
+        {reserva.descripcion && (
+          <p className="mt-1 text-sm italic text-brand-ink/60 dark:text-brand-vanilla/60">{reserva.descripcion}</p>
+        )}
+      </div>
+
+      {error && <p className="text-sm text-red-600">{error}</p>}
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="flex flex-col gap-4">
+          <div className="rounded-lg border border-brand-vanilla-dark p-3 dark:border-brand-green-700">
+            <h2 className="mb-2 text-base font-semibold text-brand-green-700 dark:text-brand-vanilla">Saldo</h2>
+            <div className="flex justify-between text-sm">
+              <span>Monto total</span>
+              <span>{formatMoney(reserva.montoTotal)}</span>
+            </div>
+            <div className="flex justify-between text-sm">
+              <span>Pagado</span>
+              <span>{formatMoney(reserva.saldoPagado)}</span>
+            </div>
+            <div className="flex justify-between border-t border-brand-vanilla-dark pt-1 text-sm font-bold dark:border-brand-green-700">
+              <span>Pendiente</span>
+              <span>{formatMoney(reserva.saldoPendiente)}</span>
+            </div>
+            {reserva.saldoPendiente > 0 && (
+              <button
+                onClick={abrirCobroSaldo}
+                className="mt-3 w-full rounded-md bg-brand-green-700 px-4 py-2 text-sm font-semibold text-brand-vanilla hover:bg-brand-green-600"
+              >
+                Cobrar saldo
+              </button>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-brand-vanilla-dark p-3 dark:border-brand-green-700">
+            <h2 className="mb-2 text-base font-semibold text-brand-green-700 dark:text-brand-vanilla">
+              Participantes
+            </h2>
+            {reserva.participantes.length === 0 ? (
+              <p className="mb-2 text-sm text-brand-ink/60 dark:text-brand-vanilla/60">Aún no hay participantes.</p>
+            ) : (
+              <ul className="mb-2 flex flex-col gap-1">
+                {reserva.participantes.map((p) => (
+                  <li
+                    key={p.id}
+                    className="flex items-center justify-between rounded-md bg-brand-vanilla-dark/40 px-2 py-1 text-sm dark:bg-brand-green-700/30"
+                  >
+                    <span>{p.nombre}</span>
+                    <button
+                      onClick={() => eliminarParticipante(p.id)}
+                      disabled={eliminandoParticipanteId === p.id}
+                      className="text-xs text-red-600 hover:underline disabled:opacity-60 dark:text-red-400"
+                    >
+                      Quitar
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={nuevoParticipante}
+                onChange={(e) => setNuevoParticipante(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    agregarParticipante();
+                  }
+                }}
+                placeholder="Nombre del participante"
+                className="flex-1 rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
+              />
+              <button
+                onClick={agregarParticipante}
+                disabled={guardandoParticipante || !nuevoParticipante.trim()}
+                className="shrink-0 rounded-md bg-brand-green-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-green-700 disabled:opacity-60"
+              >
+                Agregar
+              </button>
+            </div>
+          </div>
+
+          {reserva.estado === "pagado" && (
+            <button
+              onClick={cerrarTaller}
+              disabled={cerrando}
+              className="w-full rounded-md border-2 border-red-500 px-4 py-3 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60 dark:hover:bg-red-950/30"
+            >
+              {cerrando ? "Cerrando..." : "Cerrar taller"}
+            </button>
+          )}
+          {reserva.estado === "cerrado" && (
+            <p className="rounded-md border border-brand-green-600 bg-brand-green-50 px-3 py-2 text-sm font-medium text-brand-green-700 dark:border-brand-vanilla dark:bg-brand-green-700/20 dark:text-brand-vanilla">
+              Este taller ya quedó cerrado y liquidado.
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-4">
+          <div className="rounded-lg border border-brand-vanilla-dark p-3 dark:border-brand-green-700">
+            <h2 className="mb-2 text-base font-semibold text-brand-green-700 dark:text-brand-vanilla">
+              Mesa {reserva.mesaNumero}
+            </h2>
+
+            {reserva.ordenId === null ? (
+              <>
+                <p className="mb-2 text-sm text-brand-ink/60 dark:text-brand-vanilla/60">
+                  Esta mesa todavía no tiene una orden abierta en Migao. Agrega el primer producto y abre la mesa.
+                </p>
+                <button
+                  onClick={() => setSelectorAbierto(true)}
+                  className="mb-2 w-full rounded-md border-2 border-brand-green-700 px-4 py-2 text-sm font-semibold text-brand-green-700 hover:bg-brand-green-50 dark:border-brand-vanilla dark:text-brand-vanilla dark:hover:bg-brand-green-700/30"
+                >
+                  + Agregar producto
+                </button>
+                {borradorItems.length > 0 && (
+                  <ul className="mb-2 flex flex-col gap-1">
+                    {borradorItems.map((i, idx) => (
+                      <li
+                        key={`${i.producto.id}-${idx}`}
+                        className="flex items-center justify-between rounded-md border border-brand-vanilla-dark px-2 py-1 text-sm dark:border-brand-green-700"
+                      >
+                        <span>
+                          {i.cantidad}× {i.producto.nombre}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-brand-ink/60 dark:text-brand-vanilla/60">
+                            {formatMoney(i.cantidad * Number(i.producto.precio))}
+                          </span>
+                          <button onClick={() => quitarDelBorrador(idx)} className="text-xs text-red-600 hover:underline">
+                            Quitar
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {borradorItems.length > 0 && (
+                  <div className="mb-2 flex justify-between text-sm font-semibold">
+                    <span>Total</span>
+                    <span>{formatMoney(totalBorrador)}</span>
+                  </div>
+                )}
+                <button
+                  onClick={abrirMesa}
+                  disabled={abriendoMesa || borradorItems.length === 0}
+                  className="w-full rounded-md bg-brand-green-700 px-4 py-2 text-sm font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
+                >
+                  {abriendoMesa ? "Abriendo..." : "Abrir mesa"}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="mb-3 flex justify-between text-sm font-semibold">
+                  <span>Consumo actual</span>
+                  <span>{formatMoney(reserva.consumoActual ?? 0)}</span>
+                </div>
+                <button
+                  onClick={() => setSelectorAbierto(true)}
+                  className="w-full rounded-md bg-brand-green-700 px-4 py-2 text-sm font-semibold text-brand-vanilla hover:bg-brand-green-600"
+                >
+                  + Agregar producto
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {selectorAbierto && (
+        <SelectorProductoModal
+          productos={productos}
+          agregandoId={agregandoProductoId}
+          onCerrar={() => setSelectorAbierto(false)}
+          onSeleccionar={manejarSeleccionProducto}
+        />
+      )}
+
+      {cobrarSaldoAbierto && (
+        <Modal titulo="Cobrar saldo" onCerrar={() => setCobrarSaldoAbierto(false)}>
+          <p className="mb-3 text-sm">
+            Saldo pendiente: <span className="font-bold">{formatMoney(reserva.saldoPendiente)}</span>
+          </p>
+          <label className="mb-1 block text-xs font-medium">Monto a cobrar</label>
+          <MoneyInput
+            value={montoSaldo}
+            onChange={setMontoSaldo}
+            className="mb-1 w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
+          />
+          {excedeSaldo && (
+            <p className="mb-2 text-xs font-medium text-amber-700 dark:text-amber-400">
+              No puedes cobrar más del saldo pendiente.
+            </p>
+          )}
+          <label className="mb-1 mt-2 block text-xs font-medium">Método de pago</label>
+          <div className="mb-3">
+            <SelectorMetodoPago value={pagoSaldo} onChange={setPagoSaldo} totalFijo={montoSaldo} />
+          </div>
+          {errorCobro && <p className="mb-3 text-sm text-red-600">{errorCobro}</p>}
+          <button
+            onClick={guardarCobro}
+            disabled={guardandoCobro || !puedeCobrar}
+            className="w-full rounded-md bg-brand-green-700 px-4 py-2.5 font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
+          >
+            {guardandoCobro ? "Guardando..." : "Cobrar saldo"}
+          </button>
+        </Modal>
+      )}
+    </div>
+  );
+}

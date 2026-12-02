@@ -93,4 +93,15 @@ export const talleresApi = {
   cobrarSaldo: (id: string, input: PagoInput) =>
     apiFetch<void>(`/talleres/reservas/${id}/cobrar-saldo`, { method: "POST", body: input }),
   cerrarTaller: (id: string) => apiFetch<void>(`/talleres/reservas/${id}/cerrar`, { method: "POST" }),
+  // Editor de participantes del detalle (Tarea 10) — Task 3 solo los agregaba
+  // al crear la reserva, esto cubre agregar/quitar uno después.
+  agregarParticipante: (reservaId: string, nombre: string) =>
+    apiFetch<{ id: number; nombre: string }>(`/talleres/reservas/${reservaId}/participantes`, {
+      method: "POST",
+      body: { nombre },
+    }),
+  eliminarParticipante: (reservaId: string, participanteId: number) =>
+    apiFetch<{ eliminado: boolean }>(`/talleres/reservas/${reservaId}/participantes/${participanteId}`, {
+      method: "DELETE",
+    }),
 };

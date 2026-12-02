@@ -53,6 +53,13 @@ export const cobrarSaldoSchema = pagoSchema;
 
 export type CobrarSaldoInput = z.infer<typeof cobrarSaldoSchema>;
 
+// Tarea 10: agregar un participante a una reserva ya creada (mismo límite de
+// nombre que crearReservaSchema.participantes).
+export const agregarParticipanteSchema = z.object({
+  nombre: z.string().trim().min(1).max(150),
+});
+export type AgregarParticipanteInput = z.infer<typeof agregarParticipanteSchema>;
+
 const FECHA_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 // Mismo patrón que analytics.schema.ts::analyticsRangoSchema, pero acá el

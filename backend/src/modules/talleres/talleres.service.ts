@@ -291,6 +291,24 @@ export async function cerrarTaller(reservaId: string, usuarioId: string): Promis
   await cajaService.recalcularCierresSiEstanCerrados([...turnosTocados]);
 }
 
+/**
+ * Agrega un participante a una reserva ya existente (Tarea 10: la Tarea 3
+ * solo los agregaba al crear). Sin restricción de estado — es solo
+ * informativo (no mueve dinero), así que se permite incluso sobre un taller
+ * ya 'pagado' o 'cerrado'.
+ */
+export async function agregarParticipante(reservaId: string, nombre: string): Promise<{ id: number; nombre: string }> {
+  const row = await repo.getReservaById(reservaId);
+  if (!row) throw Errors.notFound("Reserva de taller no encontrada");
+  return repo.agregarParticipante(reservaId, nombre);
+}
+
+/** Contraparte de agregarParticipante — mismo criterio sin restricción de estado. */
+export async function eliminarParticipante(reservaId: string, participanteId: number): Promise<void> {
+  const eliminado = await repo.eliminarParticipante(reservaId, participanteId);
+  if (!eliminado) throw Errors.notFound("Participante no encontrado");
+}
+
 export interface ReservaTallerResumen {
   id: string;
   fecha: string;

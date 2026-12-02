@@ -3,9 +3,11 @@ import { authMiddleware } from "../../shared/middlewares/auth.middleware";
 import { requirePermission } from "../../shared/middlewares/rbac.middleware";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
+  agregarParticipanteController,
   cerrarTallerController,
   cobrarSaldoController,
   crearReservaController,
+  eliminarParticipanteController,
   listarReservasController,
   obtenerReservaController,
 } from "./talleres.controller";
@@ -30,4 +32,18 @@ talleresRouter.post(
   "/reservas/:id/cerrar",
   requirePermission("talleres.reservas.cerrar"),
   asyncHandler(cerrarTallerController),
+);
+// Editor de participantes del detalle (Tarea 10) — mismo permiso que crear la
+// reserva (talleres.reservas.crear): agregar/quitar un nombre de la lista no
+// mueve dinero, pero es la misma acción de "completar los datos de la
+// reserva" que ya cubre ese permiso al crearla.
+talleresRouter.post(
+  "/reservas/:id/participantes",
+  requirePermission("talleres.reservas.crear"),
+  asyncHandler(agregarParticipanteController),
+);
+talleresRouter.delete(
+  "/reservas/:id/participantes/:participanteId",
+  requirePermission("talleres.reservas.crear"),
+  asyncHandler(eliminarParticipanteController),
 );

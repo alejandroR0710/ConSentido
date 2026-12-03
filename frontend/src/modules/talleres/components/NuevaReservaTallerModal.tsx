@@ -69,7 +69,10 @@ export function NuevaReservaTallerModal({ onClose, onCreated }: NuevaReservaTall
         // (ej. una reserva de 14-16 seguida de otra de 16-18: "16:00" queda
         // lexicográficamente MENOR que "16:00:00" aunque sean la misma hora,
         // así que hayTraslape los marcaría cruzados sin este recorte).
-        const normalizadas = reservas.map((r) => ({ ...r, horaInicio: r.horaInicio.slice(0, 5), horaFin: r.horaFin.slice(0, 5) }));
+        // Una reserva cancelada liberó su horario — no debe avisar cruce.
+        const normalizadas = reservas
+          .filter((r) => r.estado !== "cancelado")
+          .map((r) => ({ ...r, horaInicio: r.horaInicio.slice(0, 5), horaFin: r.horaFin.slice(0, 5) }));
         const cruzada = normalizadas.find((r) => hayTraslape({ fecha, horaInicio, horaFin }, r));
         setCruce(cruzada ?? null);
       })

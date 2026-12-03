@@ -75,11 +75,15 @@ export function CalendarioTalleres({ mes, anio, reservas, onSeleccionar }: Calen
   // resultado correcto en la práctica — se normaliza igual por consistencia
   // y porque el slice ya hace falta para mostrar la hora sin segundos.
   const idsConCruce = useMemo(() => {
-    const normalizadas = reservas.map((r) => ({
-      ...r,
-      horaInicio: r.horaInicio.slice(0, 5),
-      horaFin: r.horaFin.slice(0, 5),
-    }));
+    // Una reserva cancelada liberó su horario — no debe marcar cruce con
+    // nada (ni ella ni la reserva "ganadora" que ocupó el mismo rato).
+    const normalizadas = reservas
+      .filter((r) => r.estado !== "cancelado")
+      .map((r) => ({
+        ...r,
+        horaInicio: r.horaInicio.slice(0, 5),
+        horaFin: r.horaFin.slice(0, 5),
+      }));
     const ids = new Set<string>();
     for (let i = 0; i < normalizadas.length; i++) {
       for (let j = i + 1; j < normalizadas.length; j++) {
@@ -129,9 +133,11 @@ export function CalendarioTalleres({ mes, anio, reservas, onSeleccionar }: Calen
                       onClick={() => onSeleccionar(r.id)}
                       title={`${r.horaInicio.slice(0, 5)}-${r.horaFin.slice(0, 5)} · ${r.responsable}`}
                       className={`truncate rounded px-1 py-0.5 text-left text-[10px] leading-tight ${
-                        idsConCruce.has(r.id)
-                          ? "border-2 border-red-500 bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400"
-                          : "bg-brand-green-50 text-brand-green-700 hover:bg-brand-green-100 dark:bg-brand-green-700/20 dark:text-brand-vanilla dark:hover:bg-brand-green-700/40"
+                        r.estado === "cancelado"
+                          ? "bg-gray-100 text-gray-400 line-through dark:bg-gray-800 dark:text-gray-500"
+                          : idsConCruce.has(r.id)
+                            ? "border-2 border-red-500 bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400"
+                            : "bg-brand-green-50 text-brand-green-700 hover:bg-brand-green-100 dark:bg-brand-green-700/20 dark:text-brand-vanilla dark:hover:bg-brand-green-700/40"
                       }`}
                     >
                       {r.horaInicio.slice(0, 5)} {r.responsable}

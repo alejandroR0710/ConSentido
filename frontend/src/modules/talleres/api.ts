@@ -33,7 +33,7 @@ export interface ReservaTaller {
   responsable: string;
   cantidadPersonas: number;
   montoTotal: number;
-  estado: "reservado" | "pagado" | "cerrado";
+  estado: "reservado" | "pagado" | "cerrado" | "cancelado";
 }
 
 // POST /talleres/reservas NO devuelve el shape camelCase de arriba: su
@@ -105,6 +105,9 @@ export const talleresApi = {
   cobrarSaldo: (id: string, input: PagoInput) =>
     apiFetch<void>(`/talleres/reservas/${id}/cobrar-saldo`, { method: "POST", body: input }),
   cerrarTaller: (id: string) => apiFetch<void>(`/talleres/reservas/${id}/cerrar`, { method: "POST" }),
+  // El cliente avisó que ya no va — reversa cualquier abono/saldo ya cobrado
+  // y libera la mesa dedicada (ver talleres.service.ts::cancelarReserva).
+  cancelarReserva: (id: string) => apiFetch<void>(`/talleres/reservas/${id}/cancelar`, { method: "POST" }),
   // Editor de participantes del detalle (Tarea 10) — Task 3 solo los agregaba
   // al crear la reserva, esto cubre agregar/quitar uno después.
   agregarParticipante: (reservaId: string, nombre: string) =>

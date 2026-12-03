@@ -12,7 +12,7 @@ export interface ReservaTaller {
   responsable: string;
   descripcion: string | null;
   monto_total: string;
-  estado: "reservado" | "pagado" | "cerrado";
+  estado: "reservado" | "pagado" | "cerrado" | "cancelado";
   usuario_id: string;
   created_at: string;
   closed_at: string | null;
@@ -139,14 +139,15 @@ export async function getReservaById(id: string): Promise<ReservaTallerDetalleRo
  */
 export async function actualizarEstado(
   reservaId: string,
-  estado: "reservado" | "pagado" | "cerrado",
+  estado: "reservado" | "pagado" | "cerrado" | "cancelado",
   client: PoolClient,
 ): Promise<void> {
-  // closed_at solo se marca al pasar a 'cerrado' (Tarea 6, cerrarTaller).
+  // closed_at marca cuándo la reserva dejó de estar activa — al cerrar
+  // (Tarea 6, cerrarTaller) o al cancelar (talleres.service.ts::cancelarReserva).
   await client.query(
     `UPDATE talleres_reservas
         SET estado = $2,
-            closed_at = CASE WHEN $2 = 'cerrado' THEN now() ELSE closed_at END
+            closed_at = CASE WHEN $2 IN ('cerrado', 'cancelado') THEN now() ELSE closed_at END
       WHERE id = $1`,
     [reservaId, estado],
   );

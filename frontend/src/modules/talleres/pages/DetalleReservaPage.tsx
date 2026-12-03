@@ -23,12 +23,14 @@ const ESTILO_ESTADO: Record<ReservaTallerDetalle["estado"], string> = {
   reservado: "bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400",
   pagado: "bg-blue-100 text-blue-700 dark:bg-blue-950/30 dark:text-blue-400",
   cerrado: "bg-brand-green-100 text-brand-green-700 dark:bg-brand-green-700/30 dark:text-brand-vanilla",
+  cancelado: "bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300",
 };
 
 const ETIQUETA_ESTADO: Record<ReservaTallerDetalle["estado"], string> = {
   reservado: "Reservado",
   pagado: "Pagado",
   cerrado: "Cerrado",
+  cancelado: "Cancelado",
 };
 
 /** `fecha` es un DATE puro ('YYYY-MM-DD') — mismo truco que TalleresPage.tsx
@@ -89,6 +91,9 @@ export function DetalleReservaPage() {
 
   // Cerrar taller.
   const [cerrando, setCerrando] = useState(false);
+
+  // Cancelar reserva.
+  const [cancelando, setCancelando] = useState(false);
 
   async function cargar() {
     if (!id) return;
@@ -307,6 +312,29 @@ export function DetalleReservaPage() {
     }
   }
 
+  // --- Cancelar reserva --------------------------------------------------
+
+  async function cancelarReserva() {
+    if (!id || !reserva) return;
+    const aviso =
+      `Vas a cancelar la reserva del taller de ${reserva.responsable}.\n\n` +
+      (reserva.saldoPagado > 0
+        ? `Se va a descontar lo ya cobrado (${formatMoney(reserva.saldoPagado)}) del turno/día en que se registró — no queda como ingreso. `
+        : "No se había cobrado nada todavía. ") +
+      `La mesa se libera y esto NO se puede deshacer desde esta pantalla.\n\n¿Cancelar la reserva?`;
+    if (!confirm(aviso)) return;
+    setCancelando(true);
+    setError(null);
+    try {
+      await talleresApi.cancelarReserva(id);
+      await cargar();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo cancelar la reserva");
+    } finally {
+      setCancelando(false);
+    }
+  }
+
   if (error && !reserva) return <p className="text-sm text-red-600">{error}</p>;
   if (!reserva) return <p className="text-center text-brand-ink/60 dark:text-brand-vanilla/60">Cargando...</p>;
 
@@ -351,7 +379,10 @@ export function DetalleReservaPage() {
               <span>Pendiente</span>
               <span>{formatMoney(reserva.saldoPendiente)}</span>
             </div>
-            {reserva.saldoPendiente > 0 && (
+            {/* Una reserva cancelada reversó su abono/saldo (ver
+                talleres.service.ts::cancelarReserva): saldoPendiente vuelve a
+                mostrar el total completo, pero ya no hay nada que cobrar. */}
+            {reserva.saldoPendiente > 0 && reserva.estado !== "cancelado" && (
               <button
                 onClick={abrirCobroSaldo}
                 className="mt-3 w-full rounded-md bg-brand-green-700 px-4 py-2 text-sm font-semibold text-brand-vanilla hover:bg-brand-green-600"
@@ -424,6 +455,23 @@ export function DetalleReservaPage() {
               Este taller ya quedó cerrado y liquidado.
             </p>
           )}
+          {reserva.estado === "cancelado" && (
+            <p className="rounded-md border border-gray-400 bg-gray-100 px-3 py-2 text-sm font-medium text-gray-600 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300">
+              Esta reserva fue cancelada.
+            </p>
+          )}
+          {/* Cancelar solo tiene sentido antes del cierre — un taller 'cerrado'
+              ya repartió su plata entre Talleres y Migao (ver
+              talleres.service.ts::cancelarReserva). */}
+          {(reserva.estado === "reservado" || reserva.estado === "pagado") && (
+            <button
+              onClick={cancelarReserva}
+              disabled={cancelando}
+              className="w-full rounded-md border border-red-300 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-60 dark:border-red-800 dark:hover:bg-red-950/20"
+            >
+              {cancelando ? "Cancelando..." : "Cancelar reserva"}
+            </button>
+          )}
         </div>
 
         <div className="flex flex-col gap-4">
@@ -442,6 +490,13 @@ export function DetalleReservaPage() {
               // forma de cerrarla desde la UI.
               <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">
                 Mesa liquidada — este taller ya quedó cerrado, su consumo no se puede modificar.
+              </p>
+            ) : reserva.estado === "cancelado" ? (
+              // Misma razón que 'cerrado': cancelarReserva también cierra la orden
+              // (sin consumo) y desactiva la mesa — sin este corte reaparecería
+              // "Abrir mesa" sobre una mesa que ya no existe para este taller.
+              <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">
+                Mesa liberada — esta reserva fue cancelada.
               </p>
             ) : reserva.ordenId === null ? (
               <>

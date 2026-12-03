@@ -40,6 +40,11 @@ export async function cerrarTallerController(req: Request, res: Response) {
   return ok(res, { ok: true });
 }
 
+export async function cancelarReservaController(req: Request, res: Response) {
+  await service.cancelarReserva(req.params.id, req.auth!.usuarioId);
+  return ok(res, { ok: true });
+}
+
 export async function agregarParticipanteController(req: Request, res: Response) {
   const { nombre } = agregarParticipanteSchema.parse(req.body);
   const participante = await service.agregarParticipante(req.params.id, nombre);

@@ -6,6 +6,7 @@ import {
   abrirMesaController,
   agregarConsumoController,
   agregarParticipanteController,
+  cancelarReservaController,
   cerrarTallerController,
   cobrarSaldoController,
   crearReservaController,
@@ -34,6 +35,14 @@ talleresRouter.post(
   "/reservas/:id/cerrar",
   requirePermission("talleres.reservas.cerrar"),
   asyncHandler(cerrarTallerController),
+);
+// El cliente avisó que ya no va — permiso dedicado (ver la migración
+// 2026-12-03_talleres_cancelar_reserva.sql), distinto de 'cerrar' porque es
+// la acción contraria: reversa el dinero ya cobrado en vez de liquidarlo.
+talleresRouter.post(
+  "/reservas/:id/cancelar",
+  requirePermission("talleres.reservas.cancelar"),
+  asyncHandler(cancelarReservaController),
 );
 // Editor de participantes del detalle (Tarea 10) — mismo permiso que crear la
 // reserva (talleres.reservas.crear): agregar/quitar un nombre de la lista no

@@ -21,19 +21,21 @@ const MESES = [
 ];
 
 // Mismo criterio de colores que ESTILO_ESTADO en PedidosPage.tsx (amber =
-// pendiente de algo, azul = a medio camino, verde = terminado) — "cerrado"
-// está acá solo por exhaustividad del Record, nunca se muestra en esta tabla
-// (se filtra antes de llegar a pintarse).
+// pendiente de algo, azul = a medio camino, verde = terminado) — "cerrado" y
+// "cancelado" están acá solo por exhaustividad del Record, nunca se muestran
+// en esta tabla (se filtran antes de llegar a pintarse).
 const ESTILO_ESTADO: Record<ReservaTaller["estado"], string> = {
   reservado: "bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400",
   pagado: "bg-blue-100 text-blue-700 dark:bg-blue-950/30 dark:text-blue-400",
   cerrado: "bg-brand-green-100 text-brand-green-700 dark:bg-brand-green-700/30 dark:text-brand-vanilla",
+  cancelado: "bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300",
 };
 
 const ETIQUETA_ESTADO: Record<ReservaTaller["estado"], string> = {
   reservado: "Reservado",
   pagado: "Pagado",
   cerrado: "Cerrado",
+  cancelado: "Cancelado",
 };
 
 function pad2(n: number): string {
@@ -66,9 +68,10 @@ function formatearFecha(fecha: string): string {
  * Página principal del módulo Talleres: calendario del mes (para detectar
  * cruces de horario a simple vista) y, debajo, la lista de reservas que
  * todavía necesitan algo (cobrar el saldo o cerrarse) — `estado === 'cerrado'`
- * ya quedó liquidado (Tarea 6) y no requiere más seguimiento, así que no
- * aparece acá. Clic en una reserva del calendario o una fila de la tabla
- * navega a su detalle (Tarea 10, `/talleres/:id`).
+ * ya quedó liquidado (Tarea 6) y `'cancelado'` ya no va a pasar nada más con
+ * esa reserva (ver talleres.service.ts::cancelarReserva), así que ninguno de
+ * los dos aparece acá. Clic en una reserva del calendario o una fila de la
+ * tabla navega a su detalle (Tarea 10, `/talleres/:id`).
  */
 export function TalleresPage() {
   const navigate = useNavigate();
@@ -110,7 +113,7 @@ export function TalleresPage() {
   const pendientes = useMemo(
     () =>
       reservas
-        .filter((r) => r.estado !== "cerrado")
+        .filter((r) => r.estado !== "cerrado" && r.estado !== "cancelado")
         .sort((a, b) => (a.fecha === b.fecha ? a.horaInicio.localeCompare(b.horaInicio) : a.fecha.localeCompare(b.fecha))),
     [reservas],
   );

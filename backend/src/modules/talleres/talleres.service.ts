@@ -347,6 +347,76 @@ export async function cerrarTaller(reservaId: string, usuarioId: string): Promis
 }
 
 /**
+ * Cancela una reserva — el cliente avisa que ya no va. Reversa cualquier
+ * plata que ya hubiera entrado (abono y/o saldo bajo referencia_entidad =
+ * 'reserva_taller') con el mismo mecanismo de anulación que usa el resto de
+ * Caja (cajaService.anularMovimientosPorReferencia: la auditoría se inserta
+ * antes del DELETE, igual que anularVenta), libera la mesa dedicada (mismo
+ * desactivarMesa que cerrarTaller) y marca la reserva 'cancelado'.
+ *
+ * Solo se puede cancelar antes de 'cerrado' (un taller cerrado ya liquidó su
+ * plata entre Talleres y Migao — cancelarlo después no tiene sentido) y solo
+ * si su mesa no tiene consumo real ya registrado: si ya se consumió algo, no
+ * es una cancelación limpia (esa plata ya es de Migao) — hay que resolverlo
+ * cerrando el taller, no cancelándolo.
+ */
+export async function cancelarReserva(reservaId: string, usuarioId: string): Promise<void> {
+  // Chequeo rápido fuera de la transacción (404 / estado obvio), mismo
+  // patrón que cerrarTaller.
+  const reserva = await obtenerReserva(reservaId);
+  if (reserva.estado === "cerrado") throw Errors.conflict("Este taller ya está cerrado — no se puede cancelar");
+  if (reserva.estado === "cancelado") throw Errors.conflict("Esta reserva ya está cancelada");
+
+  let turnosTocados: string[] = [];
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    // Re-validar con la fila bloqueada: otro cierre/cobro/cancelación
+    // concurrente pudo cambiar el estado entre la lectura de arriba y este punto.
+    const estado = await repo.bloquearReserva(reservaId, client);
+    if (estado === null) throw Errors.notFound("Reserva de taller no encontrada");
+    if (estado === "cerrado") throw Errors.conflict("Este taller ya está cerrado — no se puede cancelar");
+    if (estado === "cancelado") throw Errors.conflict("Esta reserva ya está cancelada");
+
+    const orden = await migaoService.obtenerOrdenActivaDeMesa(reserva.mesaId, client);
+    if (orden) {
+      const consumoCentavos = aCentavos(await migaoService.calcularTotalConsumoOrden(orden.id, client));
+      if (consumoCentavos > 0) {
+        throw Errors.conflict(
+          "La mesa de este taller ya tiene consumo registrado — no se puede cancelar así; cierra el taller en vez de cancelarlo.",
+        );
+      }
+    }
+
+    turnosTocados = await cajaService.anularMovimientosPorReferencia(
+      client,
+      "reserva_taller",
+      reservaId,
+      `Cancelación de la reserva del taller ${reserva.responsable}`,
+      usuarioId,
+    );
+
+    // La orden (si Migao ya la abrió) no tiene consumo real a estas alturas
+    // (se validó arriba) — se cierra sin cobro, igual que cerrarTaller, para
+    // no dejarla abierta huérfana.
+    if (orden) await migaoService.cerrarOrdenSinCobro(orden.id, usuarioId, client);
+    await migaoService.desactivarMesa(reserva.mesaId, client);
+    await repo.actualizarEstado(reservaId, "cancelado", client);
+
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  // Fuera de la transacción, nunca dentro (mismo cuidado que anularVenta/cerrarTaller).
+  await cajaService.recalcularCierresSiEstanCerrados(turnosTocados);
+}
+
+/**
  * Agrega un participante a una reserva ya existente (Tarea 10: la Tarea 3
  * solo los agregaba al crear). Sin restricción de estado — es solo
  * informativo (no mueve dinero), así que se permite incluso sobre un taller

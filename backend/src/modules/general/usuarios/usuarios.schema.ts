@@ -11,7 +11,7 @@ function identificadorValido(tipo: "email" | "documento", valor: string) {
 export const crearUsuarioSchema = z
   .object({
     nombre: z.string().trim().min(2).max(120),
-    password: z.string().min(8, "La contraseña debe tener al menos 8 caracteres"),
+    password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres"),
     rolId: z.number().int().positive(),
     tipoIdentificador: z.enum(["email", "documento"]),
     identificador: z.string().trim().min(1).max(160),
@@ -33,7 +33,7 @@ export type CrearUsuarioInput = z.infer<typeof crearUsuarioSchema>;
 export const editarUsuarioSchema = z
   .object({
     nombre: z.string().trim().min(2).max(120).optional(),
-    password: z.string().min(8, "La contraseña debe tener al menos 8 caracteres").optional(),
+    password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres").optional(),
     rolId: z.number().int().positive().optional(),
     activo: z.boolean().optional(),
     tipoIdentificador: z.enum(["email", "documento"]).optional(),

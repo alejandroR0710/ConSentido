@@ -38,7 +38,18 @@ export function NuevoUsuarioModal({ roles, onCerrar, onCreado }: NuevoUsuarioMod
 
   const identificadorValido =
     tipoIdentificador === "email" ? /\S+@\S+\.\S+/.test(identificador.trim()) : identificador.trim().length >= 3;
-  const puedeGuardar = nombre.trim().length >= 2 && identificadorValido && password.length >= 8 && rolId !== "";
+  const nombreValido = nombre.trim().length >= 2;
+  const passwordValida = password.length >= 8;
+  const rolValido = rolId !== "";
+  const puedeGuardar = nombreValido && identificadorValido && passwordValida && rolValido;
+
+  const faltantes = [
+    !nombreValido && "el nombre (mínimo 2 caracteres)",
+    !identificadorValido &&
+      (tipoIdentificador === "email" ? "un correo válido" : "un documento (mínimo 3 caracteres)"),
+    !passwordValida && "una contraseña de mínimo 8 caracteres",
+    !rolValido && (rolesDisponibles.length === 0 ? "un rol (no hay roles disponibles para asignar)" : "un rol"),
+  ].filter((f): f is string => Boolean(f));
 
   async function crear() {
     if (!puedeGuardar) return;
@@ -135,6 +146,11 @@ export function NuevoUsuarioModal({ roles, onCerrar, onCreado }: NuevoUsuarioMod
       >
         {guardando ? "Creando..." : "Crear usuario"}
       </button>
+      {!puedeGuardar && !guardando && faltantes.length > 0 && (
+        <p className="mt-2 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
+          Falta: {faltantes.join(", ")}.
+        </p>
+      )}
     </Modal>
   );
 }

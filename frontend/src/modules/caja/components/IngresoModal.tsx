@@ -1089,24 +1089,28 @@ export function IngresoModal({
         </div>
       )}
 
-      <div className="mb-3 flex items-center gap-2">
-        <label className="text-xs font-medium">Descuento %</label>
-        <input
-          type="number"
-          min={0}
-          max={100}
-          step="1"
-          value={descuentoPorcentaje || ""}
-          onChange={(e) => setDescuentoPorcentaje(Math.min(100, Math.max(0, Number(e.target.value))))}
-          placeholder="0"
-          className="w-20 rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-1 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
-        />
-        {descuentoPorcentaje > 0 && (
-          <span className="text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
-            A registrar: {formatMoney(montoNeto)}
-          </span>
-        )}
-      </div>
+      {/* El descuento es exclusivo de Migao (cobro de mesa): en el registro
+          de ingreso normal de Caja no se ofrece. */}
+      {embebido && (
+        <div className="mb-3 flex items-center gap-2">
+          <label className="text-xs font-medium">Descuento %</label>
+          <input
+            type="number"
+            min={0}
+            max={100}
+            step="1"
+            value={descuentoPorcentaje || ""}
+            onChange={(e) => setDescuentoPorcentaje(Math.min(100, Math.max(0, Number(e.target.value))))}
+            placeholder="0"
+            className="w-20 rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-1 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
+          />
+          {descuentoPorcentaje > 0 && (
+            <span className="text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
+              A registrar: {formatMoney(montoNeto)}
+            </span>
+          )}
+        </div>
+      )}
 
       {!vincularAMesa && (
         <>

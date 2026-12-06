@@ -37,6 +37,13 @@ export async function crearUsuario(input: CrearUsuarioInput, actor: ActorUsuario
   const rolesDestino = await repo.getRolesByIds(input.rolIds);
   if (rolesDestino.length !== new Set(input.rolIds).size) throw Errors.badRequest("Rol no encontrado");
 
+  // Super Root nunca se asigna desde este formulario (ni siquiera un actor
+  // Super Root puede dárselo a una cuenta nueva) — solo existe el que ya
+  // está sembrado en la base de datos.
+  if (rolesDestino.some((r) => r.nombre === "Super Root")) {
+    throw Errors.forbidden("El rol Super Root no se puede asignar desde este formulario");
+  }
+
   const rolesActor = await obtenerRolesNombresActor(actor);
   if (!rolesActor.includes("Super Root") && rolesDestino.some((r) => ROLES_PROTEGIDOS.has(r.nombre))) {
     throw Errors.forbidden("Solo Super Root puede crear cuentas Root o Super Root");
@@ -70,16 +77,25 @@ export async function editarUsuario(id: string, input: EditarUsuarioInput, actor
   }
 
   const rolesActor = await obtenerRolesNombresActor(actor);
-  if (!rolesActor.includes("Super Root")) {
-    if (objetivo.roles.some((r) => ROLES_PROTEGIDOS.has(r.nombre))) {
-      throw Errors.forbidden("Solo Super Root puede editar cuentas Root o Super Root");
+  if (!rolesActor.includes("Super Root") && objetivo.roles.some((r) => ROLES_PROTEGIDOS.has(r.nombre))) {
+    throw Errors.forbidden("Solo Super Root puede editar cuentas Root o Super Root");
+  }
+
+  if (input.rolIds !== undefined) {
+    const rolesNuevos = await repo.getRolesByIds(input.rolIds);
+    if (rolesNuevos.length !== new Set(input.rolIds).size) throw Errors.badRequest("Rol no encontrado");
+
+    // Super Root nunca se OTORGA desde este formulario — ni siquiera un
+    // actor Super Root puede dárselo a quien todavía no lo tenía. Si el
+    // usuario YA lo tenía, puede seguir aquí sin problema (se está editando
+    // otra cosa sin tocarle ese rol).
+    const yaTeniaSuperRoot = objetivo.roles.some((r) => r.nombre === "Super Root");
+    if (!yaTeniaSuperRoot && rolesNuevos.some((r) => r.nombre === "Super Root")) {
+      throw Errors.forbidden("El rol Super Root no se puede asignar desde este formulario");
     }
-    if (input.rolIds !== undefined) {
-      const rolesNuevos = await repo.getRolesByIds(input.rolIds);
-      if (rolesNuevos.length !== new Set(input.rolIds).size) throw Errors.badRequest("Rol no encontrado");
-      if (rolesNuevos.some((r) => ROLES_PROTEGIDOS.has(r.nombre))) {
-        throw Errors.forbidden("Solo Super Root puede asignar el rol Root o Super Root");
-      }
+
+    if (!rolesActor.includes("Super Root") && rolesNuevos.some((r) => ROLES_PROTEGIDOS.has(r.nombre))) {
+      throw Errors.forbidden("Solo Super Root puede asignar el rol Root o Super Root");
     }
   }
 

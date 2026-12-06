@@ -29,7 +29,10 @@ export function EditarUsuarioModal({ usuario: objetivo, roles, onCerrar, onGuard
   // backend lo bloquearía igual, pero mostrarle campos editables que van a
   // fallar con un 403 es peor experiencia que directamente no ofrecerlos.
   const esProtegido = !esSuperRoot && objetivo.roles.some((r) => ROLES_PROTEGIDOS.has(r.nombre));
-  const rolesDisponibles = esSuperRoot ? roles : roles.filter((r) => !ROLES_PROTEGIDOS.has(r.nombre));
+  // Super Root nunca es seleccionable acá (ni para quien ya es Super Root) —
+  // si el usuario editado ya lo tenía, se conserva sin mostrarse como
+  // checkbox (el backend no lo quita mientras no se lo pidan explícitamente).
+  const rolesDisponibles = roles.filter((r) => r.nombre !== "Super Root" && (r.nombre !== "Root" || esSuperRoot));
 
   const [nombre, setNombre] = useState(objetivo.nombre);
   const [tipoIdentificador, setTipoIdentificador] = useState<TipoIdentificador>(
@@ -168,9 +171,12 @@ export function EditarUsuarioModal({ usuario: objetivo, roles, onCerrar, onGuard
         </div>
         {!esSuperRoot && (
           <p className="mt-2 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
-            Solo Super Root puede asignar el rol Root o Super Root.
+            Solo Super Root puede asignar el rol Root.
           </p>
         )}
+        <p className="mt-2 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
+          El rol Super Root no se asigna desde este formulario.
+        </p>
       </div>
 
       {error && <p className="mb-3 text-sm text-red-600">{error}</p>}

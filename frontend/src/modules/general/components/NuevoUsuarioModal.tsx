@@ -18,15 +18,16 @@ const seccionClase =
 const tituloSeccionClase =
   "mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-brand-green-700 dark:text-brand-vanilla/70";
 
-const ROLES_PROTEGIDOS = new Set(["Root", "Super Root"]);
-
-/** Alta de un usuario del equipo. Solo Super Root puede asignar el rol Root o
- *  Super Root — si quien crea es Root, esos roles ni siquiera aparecen en la
- *  lista (el backend igual lo bloquea si se intenta forzar por API). */
+/**
+ * Alta de un usuario del equipo. Super Root nunca aparece como opción acá
+ * (ni siquiera para quien ya es Super Root) — ese rol no se asigna desde
+ * este formulario, el backend lo rechaza igual si se intenta forzar por
+ * API. Root sí es asignable, pero solo si quien crea ya es Super Root.
+ */
 export function NuevoUsuarioModal({ roles, onCerrar, onCreado }: NuevoUsuarioModalProps) {
   const { usuario } = useAuth();
   const esSuperRoot = usuario?.roles.includes("Super Root") ?? false;
-  const rolesDisponibles = esSuperRoot ? roles : roles.filter((r) => !ROLES_PROTEGIDOS.has(r.nombre));
+  const rolesDisponibles = roles.filter((r) => r.nombre !== "Super Root" && (r.nombre !== "Root" || esSuperRoot));
 
   const [nombre, setNombre] = useState("");
   const [tipoIdentificador, setTipoIdentificador] = useState<TipoIdentificador>("email");
@@ -132,9 +133,12 @@ export function NuevoUsuarioModal({ roles, onCerrar, onCreado }: NuevoUsuarioMod
         </div>
         {!esSuperRoot && (
           <p className="mt-2 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
-            Solo Super Root puede crear cuentas Root o Super Root.
+            Solo Super Root puede asignar el rol Root.
           </p>
         )}
+        <p className="mt-2 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
+          El rol Super Root no se asigna desde este formulario.
+        </p>
       </div>
 
       {error && <p className="mb-3 text-sm text-red-600">{error}</p>}

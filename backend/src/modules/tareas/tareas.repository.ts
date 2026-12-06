@@ -3,7 +3,6 @@ import type {
   EstadoTarea,
   EstadoTareaScrum,
   InstanciaTarea,
-  InstanciaVistaCruzada,
   ParticipanteScrum,
   PlantillaTarea,
   TareaScrum,
@@ -60,50 +59,94 @@ function mapInstancia(row: any): InstanciaTarea {
     estado: row.estado,
     titulo: row.titulo,
     descripcion: row.descripcion,
+    rolId: row.rol_id,
+    plantillaUsuarioId: row.plantilla_usuario_id,
+    tipoRecurrencia: row.tipo_recurrencia,
     actualizadoPorId: row.actualizado_por_id,
     actualizadoEn: row.actualizado_en,
+    actualizadoPorNombre: row.actualizado_por_nombre,
   };
 }
 
 const COLUMNAS_PLANTILLA =
   "id, titulo, descripcion, rol_id, usuario_id, tipo_recurrencia, dias_semana, fecha_unica, orden, activo";
 
-/** JOIN a tareas_plantilla: trae titulo/descripcion para no pedirlos aparte. */
+/** JOIN a tareas_plantilla (destino/recurrencia, para que el service calcule
+ *  el "responsable" sin una consulta aparte) y LEFT JOIN a usuarios (nombre
+ *  de quien hizo el último cambio) — todo query que arma una instancia para
+ *  mostrarla usa este mismo bloque de columnas. */
 const COLUMNAS_INSTANCIA = `i.id, i.plantilla_id, i.usuario_id, i.fecha, i.estado,
-       p.titulo, p.descripcion, i.actualizado_por_id, i.actualizado_en`;
+       p.titulo, p.descripcion, p.rol_id, p.usuario_id AS plantilla_usuario_id, p.tipo_recurrencia,
+       i.actualizado_por_id, i.actualizado_en, au.nombre AS actualizado_por_nombre`;
 
 /**
- * Plantillas activas que aplican para `usuarioId` (con rol `rolId`) en
- * `fecha`: coincide por rol o por asignación directa al usuario, y dentro de
- * eso, por el criterio de recurrencia de cada plantilla (semanal → el día de
- * semana de `fecha` está en `dias_semana`; única → `fecha_unica = fecha`).
+ * Plantillas activas que aplican para `usuarioId` (con roles `rolIds`) en
+ * `fecha`: coincide por CUALQUIERA de sus roles o por asignación directa al
+ * usuario, y dentro de eso, por el criterio de recurrencia de cada plantilla
+ * (semanal → el día de semana de `fecha` está en `dias_semana`; única →
+ * `fecha_unica = fecha`).
  *
  * `DATE(created_at) <= $1` excluye plantillas creadas DESPUÉS de `fecha`: sin
  * esto, generar instancias para una fecha pasada anterior a la creación de la
  * plantilla fabricaría historial falso (una tarea "pendiente" en un día en
  * que esa plantilla ni existía) — ver Review Focus del plan.
  */
+/** Condición de recurrencia + excepción, compartida por las dos variantes de
+ *  abajo (con/sin filtro de destino) — una plantilla con una excepción
+ *  registrada para `fecha` (ver crearExcepcion) no aplica ese día aunque su
+ *  recurrencia la cubra, porque esa fecha puntual ya quedó separada en una
+ *  plantilla 'unica' aparte (ver tareas.service.ts::editarOcurrencia). */
+const CONDICION_RECURRENCIA = `
+  DATE(created_at) <= $1
+  AND (
+    (tipo_recurrencia = 'semanal' AND FIND_IN_SET(WEEKDAY($1) + 1, dias_semana) > 0)
+    OR (tipo_recurrencia = 'unica' AND fecha_unica = $1)
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM tareas_plantilla_excepcion e WHERE e.plantilla_id = tareas_plantilla.id AND e.fecha = $1
+  )
+`;
+
 export async function listarPlantillasAplicables(
   fecha: string,
   usuarioId: string,
-  rolId: number,
+  rolIds: number[],
 ): Promise<PlantillaTarea[]> {
   const result = await pool.query(
     `SELECT ${COLUMNAS_PLANTILLA}
        FROM tareas_plantilla
       WHERE activo = true
-        AND DATE(created_at) <= $1
-        AND (
-          (rol_id = $2 OR usuario_id = $3)
-          AND (
-            (tipo_recurrencia = 'semanal' AND FIND_IN_SET(WEEKDAY($1) + 1, dias_semana) > 0)
-            OR (tipo_recurrencia = 'unica' AND fecha_unica = $1)
-          )
-        )
+        AND (rol_id = ANY($2) OR usuario_id = $3)
+        AND ${CONDICION_RECURRENCIA}
       ORDER BY orden ASC`,
-    [fecha, rolId, usuarioId],
+    [fecha, rolIds, usuarioId],
   );
   return result.rows.map(mapPlantilla);
+}
+
+/** Igual que la anterior pero sin filtrar por destino — todas las plantillas
+ *  activas que aplican ese día, de cualquier rol o usuario. Para la vista de
+ *  equipo de Root/Super Root (ver tareas.service.ts::obtenerTareasDelDiaEquipo). */
+export async function listarPlantillasAplicablesGlobal(fecha: string): Promise<PlantillaTarea[]> {
+  const result = await pool.query(
+    `SELECT ${COLUMNAS_PLANTILLA}
+       FROM tareas_plantilla
+      WHERE activo = true
+        AND ${CONDICION_RECURRENCIA}
+      ORDER BY orden ASC`,
+    [fecha],
+  );
+  return result.rows.map(mapPlantilla);
+}
+
+/** Idempotente — "solo esta fecha" se puede volver a guardar sin duplicar. */
+export async function crearExcepcion(plantillaId: string, fecha: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO tareas_plantilla_excepcion (plantilla_id, fecha)
+     VALUES ($1, $2)
+     ON DUPLICATE KEY UPDATE plantilla_id = plantilla_id`,
+    [plantillaId, fecha],
+  );
 }
 
 /**
@@ -143,11 +186,45 @@ export async function listarInstanciasDeUsuario(usuarioId: string, fecha: string
     `SELECT ${COLUMNAS_INSTANCIA}
        FROM tareas_instancia i
        JOIN tareas_plantilla p ON p.id = i.plantilla_id
+       LEFT JOIN usuarios au ON au.id = i.actualizado_por_id
       WHERE i.usuario_id = $1 AND i.fecha = $2
       ORDER BY p.orden ASC`,
     [usuarioId, fecha],
   );
   return result.rows.map(mapInstancia);
+}
+
+/** Todas las instancias de una plantilla en una fecha — para propagar un
+ *  cambio de estado a todo el equipo (ver tareas.service.ts::cambiarEstado). */
+export async function listarInstanciasDePlantilla(plantillaId: string, fecha: string): Promise<InstanciaTarea[]> {
+  const result = await pool.query(
+    `SELECT ${COLUMNAS_INSTANCIA}
+       FROM tareas_instancia i
+       JOIN tareas_plantilla p ON p.id = i.plantilla_id
+       LEFT JOIN usuarios au ON au.id = i.actualizado_por_id
+      WHERE i.plantilla_id = $1 AND i.fecha = $2`,
+    [plantillaId, fecha],
+  );
+  return result.rows.map(mapInstancia);
+}
+
+/** Propaga el mismo estado/autor a TODAS las instancias de una plantilla en
+ *  esa fecha de una sola vez — una tarea de rol compartida por el equipo
+ *  queda completada para todos cuando cualquiera la marca, sin que cada
+ *  quien tenga que repetirlo (si la plantilla es de un solo usuario, esto
+ *  actualiza esa única fila, sin efecto extra). */
+export async function actualizarEstadoInstanciasDePlantilla(
+  plantillaId: string,
+  fecha: string,
+  estado: EstadoTarea,
+  actualizadoPorId: string,
+): Promise<void> {
+  await pool.query(
+    `UPDATE tareas_instancia
+        SET estado = $3, actualizado_por_id = $4, actualizado_en = now()
+      WHERE plantilla_id = $1 AND fecha = $2`,
+    [plantillaId, fecha, estado, actualizadoPorId],
+  );
 }
 
 /** Para que el service valide dueño antes de actualizar. */
@@ -156,6 +233,7 @@ export async function obtenerInstanciaPorId(id: string): Promise<InstanciaTarea 
     `SELECT ${COLUMNAS_INSTANCIA}
        FROM tareas_instancia i
        JOIN tareas_plantilla p ON p.id = i.plantilla_id
+       LEFT JOIN usuarios au ON au.id = i.actualizado_por_id
       WHERE i.id = $1`,
     [id],
   );
@@ -206,29 +284,14 @@ export async function crearPlantilla(
   return mapPlantilla(result.rows[0]);
 }
 
-export async function listarPlantillas(filtros: { rolId?: number; usuarioId?: string }): Promise<PlantillaTarea[]> {
-  const condiciones: string[] = [];
-  const values: unknown[] = [];
-
-  function agregar(columna: string, valor: unknown) {
-    values.push(valor);
-    condiciones.push(`${columna} = $${values.length}`);
-  }
-
-  if (filtros.rolId !== undefined) agregar("rol_id", filtros.rolId);
-  if (filtros.usuarioId !== undefined) agregar("usuario_id", filtros.usuarioId);
-
-  const where = condiciones.length ? `WHERE ${condiciones.join(" AND ")}` : "";
-  const result = await pool.query(
-    `SELECT ${COLUMNAS_PLANTILLA} FROM tareas_plantilla ${where} ORDER BY orden ASC`,
-    values,
-  );
-  return result.rows.map(mapPlantilla);
-}
-
 export async function actualizarPlantilla(
   id: string,
-  cambios: Partial<Pick<PlantillaTarea, "titulo" | "descripcion" | "orden" | "activo" | "diasSemana" | "fechaUnica">>,
+  cambios: Partial<
+    Pick<
+      PlantillaTarea,
+      "titulo" | "descripcion" | "orden" | "activo" | "diasSemana" | "fechaUnica" | "rolId" | "usuarioId"
+    >
+  >,
 ): Promise<PlantillaTarea | null> {
   const sets: string[] = [];
   const values: unknown[] = [id];
@@ -238,6 +301,8 @@ export async function actualizarPlantilla(
     sets.push(`${columna} = $${values.length}`);
   }
 
+  if (cambios.rolId !== undefined) agregar("rol_id", cambios.rolId);
+  if (cambios.usuarioId !== undefined) agregar("usuario_id", cambios.usuarioId);
   if (cambios.titulo !== undefined) agregar("titulo", cambios.titulo);
   if (cambios.descripcion !== undefined) agregar("descripcion", cambios.descripcion);
   if (cambios.orden !== undefined) agregar("orden", cambios.orden);
@@ -252,33 +317,20 @@ export async function actualizarPlantilla(
   return obtenerPlantillaPorId(id);
 }
 
-/** Vista cruzada de Root/Super Root: instancias de `fecha` para todos los
- *  usuarios (o filtradas por rol/usuario puntual), con el nombre de cada uno. */
-export async function listarInstanciasVista(
-  fecha: string,
-  filtros: { rolId?: number; usuarioId?: string },
-): Promise<InstanciaVistaCruzada[]> {
-  const condiciones: string[] = ["i.fecha = $1"];
-  const values: unknown[] = [fecha];
-
-  function agregar(condicion: string, valor: unknown) {
-    values.push(valor);
-    condiciones.push(condicion.replace("?", `$${values.length}`));
-  }
-
-  if (filtros.rolId !== undefined) agregar("u.rol_id = ?", filtros.rolId);
-  if (filtros.usuarioId !== undefined) agregar("i.usuario_id = ?", filtros.usuarioId);
-
+/** Todas las instancias de `fecha` cuyo plantilla_id esté en la lista dada —
+ *  para armar la vista de equipo (ver tareas.service.ts::obtenerTareasDelDiaEquipo),
+ *  que ya resolvió qué plantillas aplican y solo necesita sus filas reales. */
+export async function listarInstanciasPorPlantillas(plantillaIds: string[], fecha: string): Promise<InstanciaTarea[]> {
+  if (plantillaIds.length === 0) return [];
   const result = await pool.query(
-    `SELECT ${COLUMNAS_INSTANCIA}, u.nombre AS usuario_nombre
+    `SELECT ${COLUMNAS_INSTANCIA}
        FROM tareas_instancia i
        JOIN tareas_plantilla p ON p.id = i.plantilla_id
-       JOIN usuarios u ON u.id = i.usuario_id
-      WHERE ${condiciones.join(" AND ")}
-      ORDER BY u.nombre ASC, p.orden ASC`,
-    values,
+       LEFT JOIN usuarios au ON au.id = i.actualizado_por_id
+      WHERE i.plantilla_id = ANY($1) AND i.fecha = $2`,
+    [plantillaIds, fecha],
   );
-  return result.rows.map((row: any) => ({ ...mapInstancia(row), usuarioNombre: row.usuario_nombre }));
+  return result.rows.map(mapInstancia);
 }
 
 // ---------------------------------------------------------------------------

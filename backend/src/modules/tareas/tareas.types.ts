@@ -34,21 +34,59 @@ export interface InstanciaTarea {
   /** Vía JOIN a la plantilla — la pantalla nunca necesita pedirlos aparte. */
   titulo: string;
   descripcion: string | null;
+  /** Destino de LA PLANTILLA (no de esta instancia puntual) — exactamente uno
+   *  de los dos, igual que en `PlantillaTarea`. Sirve para que el service
+   *  calcule el "responsable" a mostrar ("Equipo de X" o el nombre puntual)
+   *  y para precargar el formulario de editar. */
+  rolId: number | null;
+  plantillaUsuarioId: string | null;
+  tipoRecurrencia: "semanal" | "unica";
+  /** "Equipo de <rol>" o el nombre puntual — resuelto por el service, no es
+   *  una columna real (ver tareas.service.ts::agregarResponsable). El
+   *  repositorio nunca la llena (queda undefined ahí); todo lo que el
+   *  service devuelve al controller sí la trae. */
+  responsable?: string;
   actualizadoPorId: string | null;
   actualizadoEn: string | null;
+  /** Nombre de quien hizo el último cambio — vía LEFT JOIN, evita que cada
+   *  pantalla tenga que cruzar `actualizadoPorId` contra la lista de usuarios. */
+  actualizadoPorNombre: string | null;
   /**
    * true cuando la fila es una PREVISUALIZACIÓN (fecha futura): se calculó a
    * partir de las plantillas aplicables, pero no existe todavía como fila
    * real en `tareas_instancia` — se genera recién cuando llegue ese día (ver
-   * obtenerTareasDelDia/obtenerVistaCruzada en tareas.service.ts). El
+   * obtenerTareasDelDia/obtenerTareasDelDiaEquipo en tareas.service.ts). El
    * frontend no debe permitir cambiar el estado de una fila con esta
    * bandera, no hay una instancia real a la que escribirle.
    */
   vistaPrevia?: boolean;
 }
 
-export interface InstanciaVistaCruzada extends InstanciaTarea {
-  usuarioNombre: string;
+/**
+ * Una tarea del día de TODO el equipo, colapsada por plantilla (no una fila
+ * por persona): una tarea de rol con 3 personas aparece UNA sola vez acá,
+ * ya que `cambiarEstado` mantiene sincronizadas todas sus instancias
+ * hermanas (mismo plantilla_id+fecha) — ver tareas.service.ts. Usado por la
+ * vista de Root/Super Root (`GET /tareas/equipo`), que ve el día completo en
+ * vez de solo lo propio.
+ */
+export interface TareaEquipoDia {
+  plantillaId: string;
+  /** id de una instancia representativa, para escribirle el cambio de
+   *  estado — null si es vistaPrevia (fecha futura, no existe fila todavía). */
+  instanciaId: string | null;
+  fecha: string;
+  titulo: string;
+  descripcion: string | null;
+  /** "Equipo de <rol>" o el nombre puntual, ya resuelto para mostrar. */
+  responsable: string;
+  rolId: number | null;
+  usuarioId: string | null;
+  tipoRecurrencia: "semanal" | "unica";
+  estado: "pendiente" | "completada";
+  completadoPorNombre: string | null;
+  completadoEn: string | null;
+  vistaPrevia: boolean;
 }
 
 // ---------------------------------------------------------------------------

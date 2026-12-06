@@ -22,16 +22,7 @@ const diasSemanaSchema = z.array(z.number().int().min(1).max(7)).nullable();
 
 const miasQuerySchema = z.object({ fecha: fechaOpcionalSchema });
 
-const vistaQuerySchema = z.object({
-  fecha: fechaOpcionalSchema,
-  rolId: z.coerce.number().int().positive().optional(),
-  usuarioId: z.string().min(1).optional(),
-});
-
-const plantillasQuerySchema = z.object({
-  rolId: z.coerce.number().int().positive().optional(),
-  usuarioId: z.string().min(1).optional(),
-});
+const equipoQuerySchema = z.object({ fecha: fechaOpcionalSchema });
 
 const cambiarEstadoSchema = z.object({
   estado: z.enum(["pendiente", "en_progreso", "completada", "omitida"]),
@@ -52,14 +43,27 @@ const crearPlantillaSchema = z.object({
   orden: z.number().int().optional(),
 });
 
-// `tipoRecurrencia` deliberadamente ausente — no es editable (ver Task 2/3).
+// `tipoRecurrencia` deliberadamente ausente — no es editable. rolId/usuarioId
+// sí lo son (reasignar responsable) — exactamente uno de los dos cuando se
+// manda alguno, lo valida tareas.service.ts::editarPlantilla (validarDestino).
 const editarPlantillaSchema = z.object({
   titulo: z.string().min(1).max(150).optional(),
   descripcion: z.string().nullable().optional(),
+  rolId: z.number().int().positive().nullable().optional(),
+  usuarioId: z.string().min(1).nullable().optional(),
   orden: z.number().int().optional(),
   activo: z.boolean().optional(),
   diasSemana: diasSemanaSchema.optional(),
   fechaUnica: z.string().regex(FECHA_REGEX, "Formato de fecha inválido (YYYY-MM-DD)").nullable().optional(),
+});
+
+// Body de PATCH /plantillas/:id/ocurrencia ("solo esta fecha").
+const editarOcurrenciaSchema = z.object({
+  fecha: z.string().regex(FECHA_REGEX, "Formato de fecha inválido (YYYY-MM-DD)"),
+  titulo: z.string().min(1).max(150).optional(),
+  descripcion: z.string().nullable().optional(),
+  rolId: z.number().int().positive().nullable().optional(),
+  usuarioId: z.string().min(1).nullable().optional(),
 });
 
 const scrumQuerySchema = z.object({ fecha: fechaOpcionalSchema });
@@ -99,7 +103,7 @@ tareasRouter.get(
   asyncHandler(async (req: Request, res: Response) => {
     const { fecha } = miasQuerySchema.parse(req.query);
     const fechaResuelta = await resolverFecha(fecha);
-    const instancias = await service.obtenerTareasDelDia(req.auth!.usuarioId, req.auth!.rolId, fechaResuelta);
+    const instancias = await service.obtenerTareasDelDia(req.auth!.usuarioId, req.auth!.rolIds, fechaResuelta);
     return ok(res, instancias);
   }),
 );
@@ -111,7 +115,7 @@ tareasRouter.patch(
     const { estado } = cambiarEstadoSchema.parse(req.body);
     // Calculado acá (no reimplementado): el service solo recibe el booleano
     // ya resuelto y decide con él si puede tocar la tarea de otro usuario.
-    const llamadorPuedeGestionar = await tienePermiso(req.auth!.rolId, "tareas.gestionar");
+    const llamadorPuedeGestionar = await tienePermiso(req.auth!.rolIds, "tareas.gestionar");
     const instancia = await service.cambiarEstado({
       instanciaId: req.params.id,
       estado,
@@ -123,12 +127,11 @@ tareasRouter.patch(
 );
 
 tareasRouter.get(
-  "/plantillas",
+  "/plantillas/:id",
   requirePermission("tareas.gestionar"),
   asyncHandler(async (req: Request, res: Response) => {
-    const filtros = plantillasQuerySchema.parse(req.query);
-    const plantillas = await service.listarPlantillas(filtros);
-    return ok(res, plantillas);
+    const plantilla = await service.obtenerPlantilla(req.params.id);
+    return ok(res, plantilla);
   }),
 );
 
@@ -164,14 +167,29 @@ tareasRouter.patch(
   }),
 );
 
-tareasRouter.get(
-  "/vista",
+// "Solo esta fecha" al editar una ocurrencia de una plantilla semanal — ver
+// tareas.service.ts::editarSoloEstaFecha. "Esta y las próximas fechas" usa
+// el PATCH de arriba directo (edita la serie completa).
+tareasRouter.patch(
+  "/plantillas/:id/ocurrencia",
   requirePermission("tareas.gestionar"),
   asyncHandler(async (req: Request, res: Response) => {
-    const { fecha, ...filtros } = vistaQuerySchema.parse(req.query);
+    const { fecha, ...cambios } = editarOcurrenciaSchema.parse(req.body);
+    const plantilla = await service.editarSoloEstaFecha(req.params.id, fecha, cambios, req.auth!.usuarioId);
+    return created(res, plantilla);
+  }),
+);
+
+// Vista de equipo de Root/Super Root: el día completo de todo el mundo,
+// colapsado por plantilla — ver tareas.service.ts::obtenerTareasDelDiaEquipo.
+tareasRouter.get(
+  "/equipo",
+  requirePermission("tareas.gestionar"),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { fecha } = equipoQuerySchema.parse(req.query);
     const fechaResuelta = await resolverFecha(fecha);
-    const vista = await service.obtenerVistaCruzada(fechaResuelta, filtros);
-    return ok(res, vista);
+    const equipo = await service.obtenerTareasDelDiaEquipo(fechaResuelta);
+    return ok(res, equipo);
   }),
 );
 
@@ -236,7 +254,7 @@ tareasRouter.patch(
     // PATCH /instancias/:id/estado arriba — el service solo recibe el
     // booleano ya resuelto y decide con él si puede cambiarle el estado a
     // la tarea de otro (no solo para cerrarla).
-    const llamadorPuedeGestionar = await tienePermiso(req.auth!.rolId, "tareas.gestionar");
+    const llamadorPuedeGestionar = await tienePermiso(req.auth!.rolIds, "tareas.gestionar");
     const tarea = await service.cambiarEstadoTareaScrum({
       tareaId: req.params.id,
       estado,

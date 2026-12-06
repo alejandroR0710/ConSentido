@@ -41,22 +41,44 @@ export interface InstanciaTarea {
   /** Vía JOIN a la plantilla — la pantalla nunca necesita pedirlos aparte. */
   titulo: string;
   descripcion: string | null;
+  /** Destino de LA PLANTILLA (no de esta instancia) — exactamente uno de
+   *  los dos. Para precargar el formulario de editar y mostrar "responsable". */
+  rolId: number | null;
+  plantillaUsuarioId: string | null;
+  tipoRecurrencia: "semanal" | "unica";
+  /** "Equipo de <rol>" o el nombre puntual, ya resuelto por el backend. */
+  responsable: string;
   actualizadoPorId: string | null;
   actualizadoEn: string | null;
+  /** Nombre de quien hizo el último cambio — ya resuelto por el backend. */
+  actualizadoPorNombre: string | null;
   /** true si la fecha es futura: vista previa calculada desde las plantillas,
    *  todavía no existe como instancia real — no se puede cambiar su estado. */
   vistaPrevia?: boolean;
 }
 
-/** Fila de `GET /vista`: la instancia más el nombre del usuario dueño (para
- *  la vista cruzada de Root/Super Root). Espejo de
- *  `obtenerVistaCruzada` en `tareas.service.ts`. */
-export interface InstanciaTareaVista extends InstanciaTarea {
-  usuarioNombre: string;
-  /** true si la fecha es futura: es una vista previa calculada desde las
-   *  plantillas, no una instancia real todavía — no se puede cambiar su
-   *  estado (no hay nada en la base a lo que escribirle). */
-  vistaPrevia?: boolean;
+/**
+ * Fila de `GET /equipo`: una tarea del día de TODO el equipo, colapsada por
+ * plantilla (no una fila por persona) — una tarea de rol con varias personas
+ * aparece UNA sola vez, ya que completarla la sincroniza para todas. Espejo
+ * de `TareaEquipoDia` en `tareas.types.ts` (backend).
+ */
+export interface TareaEquipoDia {
+  plantillaId: string;
+  /** id de una instancia representativa, para escribirle el cambio de
+   *  estado — null si es vistaPrevia o si nadie tiene el rol todavía. */
+  instanciaId: string | null;
+  fecha: string;
+  titulo: string;
+  descripcion: string | null;
+  responsable: string;
+  rolId: number | null;
+  usuarioId: string | null;
+  tipoRecurrencia: "semanal" | "unica";
+  estado: "pendiente" | "completada";
+  completadoPorNombre: string | null;
+  completadoEn: string | null;
+  vistaPrevia: boolean;
 }
 
 /** Body de `POST /plantillas` (ver `crearPlantillaSchema` en tareas.routes.ts). */
@@ -71,24 +93,29 @@ export interface CrearPlantillaDatos {
   orden?: number;
 }
 
-/** Body de `PATCH /plantillas/:id` — `tipoRecurrencia` no es editable (ver `editarPlantillaSchema`). */
+/** Body de `PATCH /plantillas/:id` — `tipoRecurrencia` no es editable (ver
+ *  `editarPlantillaSchema`). rolId/usuarioId reasignan el responsable: cambia
+ *  la serie completa ("esta y las próximas fechas"). */
 export interface EditarPlantillaCambios {
   titulo?: string;
   descripcion?: string | null;
+  rolId?: number | null;
+  usuarioId?: string | null;
   orden?: number;
   activo?: boolean;
   diasSemana?: number[] | null;
   fechaUnica?: string | null;
 }
 
-export interface FiltrosPlantillas {
-  rolId?: number;
-  usuarioId?: string;
-}
-
-export interface FiltrosVistaCruzada {
-  rolId?: number;
-  usuarioId?: string;
+/** Body de `PATCH /plantillas/:id/ocurrencia` — "solo esta fecha" de una
+ *  plantilla semanal: no toca la serie, crea una excepción + una plantilla
+ *  'unica' aparte con este contenido solo para `fecha`. */
+export interface EditarOcurrenciaCambios {
+  fecha: string;
+  titulo?: string;
+  descripcion?: string | null;
+  rolId?: number | null;
+  usuarioId?: string | null;
 }
 
 function buildQuery(params: Record<string, string | number | undefined>): string {
@@ -113,9 +140,10 @@ export function cambiarEstadoTarea(id: string, estado: EstadoTarea) {
   });
 }
 
-/** Lista las plantillas (reglas), filtrables por rol o usuario. Requiere `tareas.gestionar`. */
-export function listarPlantillas(filtros: FiltrosPlantillas = {}) {
-  return apiFetch<PlantillaTarea[]>(`/tareas/plantillas${buildQuery({ ...filtros })}`);
+/** Trae una plantilla completa (incluye `diasSemana`) para precargar el
+ *  formulario de editar. Requiere `tareas.gestionar`. */
+export function obtenerPlantilla(id: string) {
+  return apiFetch<PlantillaTarea>(`/tareas/plantillas/${id}`);
 }
 
 /** Crea una plantilla. Requiere `tareas.gestionar`. */
@@ -126,7 +154,8 @@ export function crearPlantilla(datos: CrearPlantillaDatos) {
   });
 }
 
-/** Edita una plantilla existente. Requiere `tareas.gestionar`. */
+/** Edita una plantilla existente — "esta y las próximas fechas" (cambia la
+ *  serie completa). Requiere `tareas.gestionar`. */
 export function editarPlantilla(id: string, cambios: EditarPlantillaCambios) {
   return apiFetch<PlantillaTarea>(`/tareas/plantillas/${id}`, {
     method: "PATCH",
@@ -134,9 +163,20 @@ export function editarPlantilla(id: string, cambios: EditarPlantillaCambios) {
   });
 }
 
-/** Vista cruzada del día de varios usuarios (Root/Super Root). Requiere `tareas.gestionar`. Sin `fecha` el backend resuelve "hoy". */
-export function obtenerVistaCruzada(fecha: string | undefined, filtros: FiltrosVistaCruzada = {}) {
-  return apiFetch<InstanciaTareaVista[]>(`/tareas/vista${buildQuery({ fecha, ...filtros })}`);
+/** Edita solo una ocurrencia puntual — "solo esta fecha" de una plantilla
+ *  semanal, sin tocar el resto de la serie. Requiere `tareas.gestionar`. */
+export function editarSoloEstaFecha(id: string, cambios: EditarOcurrenciaCambios) {
+  return apiFetch<PlantillaTarea>(`/tareas/plantillas/${id}/ocurrencia`, {
+    method: "PATCH",
+    body: cambios,
+  });
+}
+
+/** Vista de equipo del día (Root/Super Root): todas las tareas de todo el
+ *  mundo, colapsadas por plantilla. Requiere `tareas.gestionar`. Sin `fecha`
+ *  el backend resuelve "hoy". */
+export function obtenerTareasDelDiaEquipo(fecha?: string) {
+  return apiFetch<TareaEquipoDia[]>(`/tareas/equipo${buildQuery({ fecha })}`);
 }
 
 // ---------------------------------------------------------------------------

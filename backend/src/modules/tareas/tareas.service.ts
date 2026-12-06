@@ -5,18 +5,42 @@ import type {
   EstadoTarea,
   EstadoTareaScrum,
   InstanciaTarea,
-  InstanciaVistaCruzada,
   ParticipanteScrum,
   PlantillaTarea,
+  TareaEquipoDia,
   TareaScrum,
 } from "./tareas.types";
+
+/** "Equipo de <rol>" o el nombre puntual — mismo criterio en toda la vista de
+ *  equipo y en "mis tareas" (ver InstanciaTarea.responsable). Recibe los
+ *  mapas ya resueltos para no repetir las consultas por cada tarea. */
+function responsableDe(
+  rolId: number | null,
+  usuarioId: string | null,
+  rolesMap: Map<number, string>,
+  usuariosMap: Map<string, string>,
+): string {
+  if (rolId !== null) return `Equipo de ${rolesMap.get(rolId) ?? rolId}`;
+  return usuariosMap.get(usuarioId ?? "") ?? "—";
+}
+
+/** Agrega `responsable` a una lista de instancias — una sola consulta de
+ *  roles/usuarios para toda la lista, no una por fila. */
+async function agregarResponsable<T extends InstanciaTarea>(instancias: T[]): Promise<T[]> {
+  if (instancias.length === 0) return instancias;
+  const [roles, usuarios] = await Promise.all([usuariosRepo.listRoles(), usuariosRepo.listUsuarios()]);
+  const rolesMap = new Map(roles.map((r) => [r.id, r.nombre]));
+  const usuariosMap = new Map(usuarios.map((u) => [u.id, u.nombre]));
+  return instancias.map((i) => ({
+    ...i,
+    responsable: responsableDe(i.rolId, i.plantillaUsuarioId, rolesMap, usuariosMap),
+  }));
+}
 
 /**
  * Resuelve las plantillas aplicables para `usuarioId`/`rolId` en `fecha` y
  * genera (perezoso, idempotente — ver repo.generarInstanciasFaltantes) las
- * instancias que todavía no existan. Compartido por obtenerTareasDelDia
- * (un usuario viendo su propio día) y obtenerVistaCruzada (Root/Super Root
- * viendo el día de varios usuarios a la vez) para no duplicar el camino.
+ * instancias que todavía no existan.
  *
  * `hoy` (YYYY-MM-DD, resuelto por el caller con repo.obtenerFechaHoy) corta
  * la generación para una fecha futura: si `fecha > hoy` todavía no llegó ese
@@ -26,12 +50,12 @@ import type {
  */
 async function generarInstanciasParaUsuario(
   usuarioId: string,
-  rolId: number,
+  rolIds: number[],
   fecha: string,
   hoy: string,
 ): Promise<void> {
   if (fecha > hoy) return;
-  const plantillas = await repo.listarPlantillasAplicables(fecha, usuarioId, rolId);
+  const plantillas = await repo.listarPlantillasAplicables(fecha, usuarioId, rolIds);
   await repo.generarInstanciasFaltantes(plantillas, usuarioId, fecha);
 }
 
@@ -40,31 +64,41 @@ async function generarInstanciasParaUsuario(
  * en vez de devolver vacío (parecería que "no tiene nada asignado" aunque sí
  * tenga una plantilla que le aplica), se devuelve una VISTA PREVIA calculada
  * directo desde las plantillas aplicables, sin escribir ninguna fila. Mismo
- * tratamiento que obtenerVistaCruzada para el admin — ver ahí.
+ * tratamiento que obtenerTareasDelDiaEquipo para el admin — ver ahí.
  */
-export async function obtenerTareasDelDia(usuarioId: string, rolId: number, fecha: string): Promise<InstanciaTarea[]> {
+export async function obtenerTareasDelDia(
+  usuarioId: string,
+  rolIds: number[],
+  fecha: string,
+): Promise<InstanciaTarea[]> {
   const hoy = await repo.obtenerFechaHoy();
 
   if (fecha > hoy) {
-    const plantillas = await repo.listarPlantillasAplicables(fecha, usuarioId, rolId);
-    return plantillas.map((plantilla) => ({
-      id: `preview:${plantilla.id}:${usuarioId}`,
-      plantillaId: plantilla.id,
-      usuarioId,
-      fecha,
-      estado: "pendiente" as const,
-      titulo: plantilla.titulo,
-      descripcion: plantilla.descripcion,
-      actualizadoPorId: null,
-      actualizadoEn: null,
-      vistaPrevia: true,
-    }));
+    const plantillas = await repo.listarPlantillasAplicables(fecha, usuarioId, rolIds);
+    return agregarResponsable(
+      plantillas.map((plantilla) => ({
+        id: `preview:${plantilla.id}:${usuarioId}`,
+        plantillaId: plantilla.id,
+        usuarioId,
+        fecha,
+        estado: "pendiente" as const,
+        titulo: plantilla.titulo,
+        descripcion: plantilla.descripcion,
+        rolId: plantilla.rolId,
+        plantillaUsuarioId: plantilla.usuarioId,
+        tipoRecurrencia: plantilla.tipoRecurrencia,
+        actualizadoPorId: null,
+        actualizadoEn: null,
+        actualizadoPorNombre: null,
+        vistaPrevia: true,
+      })),
+    );
   }
 
-  await generarInstanciasParaUsuario(usuarioId, rolId, fecha, hoy);
+  await generarInstanciasParaUsuario(usuarioId, rolIds, fecha, hoy);
   // Ya vienen ordenadas por `orden` (JOIN a la plantilla) — ver
   // tareas.repository.ts::listarInstanciasDeUsuario.
-  return repo.listarInstanciasDeUsuario(usuarioId, fecha);
+  return agregarResponsable(await repo.listarInstanciasDeUsuario(usuarioId, fecha));
 }
 
 export async function cambiarEstado(params: {
@@ -94,16 +128,21 @@ export async function cambiarEstado(params: {
     }
   }
 
-  // actualizado_por_id siempre es quien hizo el cambio (puede ser el dueño o
-  // quien gestiona sobreescribiendo), nunca el dueño de la instancia.
-  const actualizada = await repo.actualizarEstadoInstancia(params.instanciaId, params.estado, params.llamadorId);
+  // Se propaga a TODAS las instancias de esa plantilla+fecha (no solo
+  // `params.instanciaId`): si es una tarea de un rol con varias personas,
+  // completarla la marca completada para todo el equipo de una vez, nadie
+  // más tiene que repetirla (si es de un solo usuario, esto actualiza esa
+  // única fila, sin efecto extra). `actualizado_por_id` siempre es quien
+  // hizo el cambio (puede ser el dueño o quien gestiona sobreescribiendo).
+  await repo.actualizarEstadoInstanciasDePlantilla(instancia.plantillaId, instancia.fecha, params.estado, params.llamadorId);
+  const actualizada = await repo.obtenerInstanciaPorId(params.instanciaId);
   // No debería pasar (ya se confirmó que existe arriba), pero una plantilla
   // nunca se borra físicamente así que esto solo cubriría una carrera
   // imposible hoy — se deja el guard por las dudas, igual que el resto del
   // código del módulo no confía en que un segundo query siga viendo lo que
   // vio el primero.
   if (!actualizada) throw Errors.notFound("Tarea no encontrada");
-  return actualizada;
+  return (await agregarResponsable([actualizada]))[0];
 }
 
 /**
@@ -155,6 +194,14 @@ function validarRecurrencia(
   }
 }
 
+/** Para precargar el formulario de editar (incluye `diasSemana`, que las
+ *  vistas del día no traen al venir colapsadas/por instancia). */
+export async function obtenerPlantilla(id: string): Promise<PlantillaTarea> {
+  const plantilla = await repo.obtenerPlantillaPorId(id);
+  if (!plantilla) throw Errors.notFound("Plantilla no encontrada");
+  return plantilla;
+}
+
 export async function crearPlantilla(
   datos: Omit<PlantillaTarea, "id" | "activo">,
   creadoPorId: string,
@@ -166,15 +213,27 @@ export async function crearPlantilla(
 
 export async function editarPlantilla(
   id: string,
-  cambios: Partial<Pick<PlantillaTarea, "titulo" | "descripcion" | "orden" | "activo" | "diasSemana" | "fechaUnica">>,
+  cambios: Partial<
+    Pick<
+      PlantillaTarea,
+      "titulo" | "descripcion" | "orden" | "activo" | "diasSemana" | "fechaUnica" | "rolId" | "usuarioId"
+    >
+  >,
 ): Promise<PlantillaTarea> {
   const existente = await repo.obtenerPlantillaPorId(id);
   if (!existente) throw Errors.notFound("Plantilla no encontrada");
 
-  // `tipoRecurrencia` no está en `cambios` (no es editable — ver Task 2): se
-  // revalida la combinación resultante contra el tipo ya fijado de la
-  // plantilla, con el valor nuevo si vino en `cambios` o el que ya tenía si
-  // no vino.
+  // Reasignar responsable (rol/usuario) — "esta y las próximas fechas" al
+  // editar una ocurrencia (ver editarSoloEstaFecha para "solo esta fecha").
+  if (cambios.rolId !== undefined || cambios.usuarioId !== undefined) {
+    const rolIdFinal = cambios.rolId !== undefined ? cambios.rolId : existente.rolId;
+    const usuarioIdFinal = cambios.usuarioId !== undefined ? cambios.usuarioId : existente.usuarioId;
+    validarDestino(rolIdFinal, usuarioIdFinal);
+  }
+
+  // `tipoRecurrencia` no está en `cambios` (no es editable): se revalida la
+  // combinación resultante contra el tipo ya fijado de la plantilla, con el
+  // valor nuevo si vino en `cambios` o el que ya tenía si no vino.
   const diasSemanaFinal = cambios.diasSemana !== undefined ? cambios.diasSemana : existente.diasSemana;
   const fechaUnicaFinal = cambios.fechaUnica !== undefined ? cambios.fechaUnica : existente.fechaUnica;
   validarRecurrencia(existente.tipoRecurrencia, diasSemanaFinal, fechaUnicaFinal);
@@ -184,79 +243,128 @@ export async function editarPlantilla(
   return actualizada;
 }
 
-export async function listarPlantillas(filtros: { rolId?: number; usuarioId?: string }): Promise<PlantillaTarea[]> {
-  return repo.listarPlantillas(filtros);
+/**
+ * "Solo esta fecha" al editar una ocurrencia de una plantilla SEMANAL: la
+ * serie original queda intacta (se le registra una excepción para que no
+ * aplique justo esa fecha) y el contenido editado se guarda como una
+ * plantilla 'unica' aparte, solo para ese día — así las demás ocurrencias de
+ * la serie no se tocan. Para "esta y las próximas fechas" no hace falta este
+ * camino: alcanza con `editarPlantilla` directo (cambia la serie completa).
+ */
+export async function editarSoloEstaFecha(
+  plantillaId: string,
+  fecha: string,
+  cambios: { titulo?: string; descripcion?: string | null; rolId?: number | null; usuarioId?: string | null },
+  actorId: string,
+): Promise<PlantillaTarea> {
+  const original = await repo.obtenerPlantillaPorId(plantillaId);
+  if (!original) throw Errors.notFound("Plantilla no encontrada");
+  if (original.tipoRecurrencia !== "semanal") {
+    throw Errors.badRequest('"Solo esta fecha" solo aplica a una plantilla semanal recurrente');
+  }
+
+  const rolIdFinal = cambios.rolId !== undefined ? cambios.rolId : original.rolId;
+  const usuarioIdFinal = cambios.usuarioId !== undefined ? cambios.usuarioId : original.usuarioId;
+  validarDestino(rolIdFinal, usuarioIdFinal);
+
+  await repo.crearExcepcion(plantillaId, fecha);
+  return repo.crearPlantilla({
+    titulo: cambios.titulo ?? original.titulo,
+    descripcion: cambios.descripcion !== undefined ? cambios.descripcion : original.descripcion,
+    rolId: rolIdFinal,
+    usuarioId: usuarioIdFinal,
+    tipoRecurrencia: "unica",
+    diasSemana: null,
+    fechaUnica: fecha,
+    orden: original.orden,
+    creadoPorId: actorId,
+  });
 }
 
 /**
- * Vista cruzada de Root/Super Root: igual que `repo.listarInstanciasVista`,
- * pero generando antes las instancias que falten de cada usuario afectado
- * por `filtros` (mismo camino perezoso que `obtenerTareasDelDia`) — así la
- * vista nunca muestra un día vacío solo porque ese usuario todavía no abrió
- * su propia pestaña "Mis tareas" hoy.
+ * Vista de equipo de Root/Super Root: el día completo de TODO el mundo, no
+ * filtrado por usuario — una tarea de rol con 3 personas aparece UNA sola
+ * vez (colapsada por plantilla), ya que `cambiarEstado` mantiene
+ * sincronizadas todas sus instancias hermanas.
  *
- * "Afectado por los filtros" solo considera usuarios activos (ni
- * desactivados ni borrados): generar instancias nuevas para alguien
- * inactivo contradiría el Review Focus del plan ("usuario cuyo rol cambió o
- * fue desactivado deja de generar instancias nuevas de inmediato"). Sus
- * instancias ya generadas antes de desactivarse siguen apareciendo igual,
- * porque `listarInstanciasVista` no filtra por `activo` del usuario.
- *
- * Si `fecha` es futura, no se genera nada todavía (ver Review Focus: nunca
- * fabricar historial de un día que no ha llegado) — en vez de devolver una
- * lista vacía (confuso para el admin verificando si una plantilla quedó
- * bien armada antes de que llegue el día), se calcula una VISTA PREVIA leyendo
- * directo las plantillas aplicables, sin escribir ninguna fila. Cada fila
- * trae `vistaPrevia: true` para que el frontend no intente cambiarle el
- * estado (no hay una instancia real todavía).
+ * Si `fecha` es futura, no se genera nada todavía (nunca fabricar historial
+ * de un día que no ha llegado) — se calcula una VISTA PREVIA leyendo directo
+ * las plantillas aplicables, sin escribir ninguna fila.
  */
-export async function obtenerVistaCruzada(
-  fecha: string,
-  filtros: { rolId?: number; usuarioId?: string },
-): Promise<InstanciaVistaCruzada[]> {
-  const usuarios = await usuariosRepo.listUsuarios();
-  const afectados = usuarios.filter((usuario) => {
-    if (!usuario.activo || usuario.deleted_at) return false;
-    if (filtros.usuarioId !== undefined && usuario.id !== filtros.usuarioId) return false;
-    if (filtros.rolId !== undefined && usuario.rol_id !== filtros.rolId) return false;
-    return true;
-  });
-
-  // Resuelto una sola vez antes del loop (no una consulta por usuario, que
-  // serían N consultas redundantes para el mismo valor).
+export async function obtenerTareasDelDiaEquipo(fecha: string): Promise<TareaEquipoDia[]> {
   const hoy = await repo.obtenerFechaHoy();
+  const plantillas = await repo.listarPlantillasAplicablesGlobal(fecha);
+  if (plantillas.length === 0) return [];
+
+  const [roles, usuarios] = await Promise.all([usuariosRepo.listRoles(), usuariosRepo.listUsuarios()]);
+  const rolesMap = new Map(roles.map((r) => [r.id, r.nombre]));
+  const usuariosMap = new Map(usuarios.map((u) => [u.id, u.nombre]));
 
   if (fecha > hoy) {
-    const vistaPrevia: InstanciaVistaCruzada[] = [];
+    return plantillas.map((p) => ({
+      plantillaId: p.id,
+      instanciaId: null,
+      fecha,
+      titulo: p.titulo,
+      descripcion: p.descripcion,
+      responsable: responsableDe(p.rolId, p.usuarioId, rolesMap, usuariosMap),
+      rolId: p.rolId,
+      usuarioId: p.usuarioId,
+      tipoRecurrencia: p.tipoRecurrencia,
+      estado: "pendiente",
+      completadoPorNombre: null,
+      completadoEn: null,
+      vistaPrevia: true,
+    }));
+  }
+
+  // Genera las instancias que falten de cada destinatario de cada plantilla
+  // de hoy (igual que obtenerTareasDelDia, pero para TODOS los afectados, no
+  // solo un usuario) — así la vista nunca muestra un día vacío solo porque
+  // nadie del equipo abrió todavía su propia pestaña de tareas hoy.
+  for (const p of plantillas) {
+    const afectados =
+      p.rolId !== null
+        ? await usuariosRepo.listUsuariosActivosConRol(p.rolId)
+        : usuarios.filter((u) => u.id === p.usuarioId && u.activo && !u.deleted_at);
     for (const usuario of afectados) {
-      const plantillas = await repo.listarPlantillasAplicables(fecha, usuario.id, usuario.rol_id);
-      for (const plantilla of plantillas) {
-        vistaPrevia.push({
-          id: `preview:${plantilla.id}:${usuario.id}`,
-          plantillaId: plantilla.id,
-          usuarioId: usuario.id,
-          fecha,
-          estado: "pendiente",
-          titulo: plantilla.titulo,
-          descripcion: plantilla.descripcion,
-          actualizadoPorId: null,
-          actualizadoEn: null,
-          usuarioNombre: usuario.nombre,
-          vistaPrevia: true,
-        });
-      }
+      await repo.generarInstanciasFaltantes([p], usuario.id, fecha);
     }
-    vistaPrevia.sort(
-      (a, b) => a.usuarioNombre.localeCompare(b.usuarioNombre) || a.plantillaId.localeCompare(b.plantillaId),
-    );
-    return vistaPrevia;
   }
 
-  for (const usuario of afectados) {
-    await generarInstanciasParaUsuario(usuario.id, usuario.rol_id, fecha, hoy);
+  const instancias = await repo.listarInstanciasPorPlantillas(
+    plantillas.map((p) => p.id),
+    fecha,
+  );
+  const porPlantilla = new Map<string, InstanciaTarea[]>();
+  for (const i of instancias) {
+    const lista = porPlantilla.get(i.plantillaId) ?? [];
+    lista.push(i);
+    porPlantilla.set(i.plantillaId, lista);
   }
 
-  return repo.listarInstanciasVista(fecha, filtros);
+  return plantillas.map((p) => {
+    const filas = porPlantilla.get(p.id) ?? [];
+    // Todas las filas hermanas quedan sincronizadas por cambiarEstado — basta
+    // con mirar si alguna quedó completada.
+    const completada = filas.find((f) => f.estado === "completada") ?? null;
+    const representativa = completada ?? filas[0] ?? null;
+    return {
+      plantillaId: p.id,
+      instanciaId: representativa?.id ?? null,
+      fecha,
+      titulo: p.titulo,
+      descripcion: p.descripcion,
+      responsable: responsableDe(p.rolId, p.usuarioId, rolesMap, usuariosMap),
+      rolId: p.rolId,
+      usuarioId: p.usuarioId,
+      tipoRecurrencia: p.tipoRecurrencia,
+      estado: completada ? "completada" : "pendiente",
+      completadoPorNombre: completada?.actualizadoPorNombre ?? null,
+      completadoEn: completada?.actualizadoEn ?? null,
+      vistaPrevia: false,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------

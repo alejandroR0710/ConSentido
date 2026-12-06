@@ -82,12 +82,13 @@ export const MODULES_META: ModuloMeta[] = [
   // pantalla aparte, pensada para leerse mientras se cocina.
   { slug: "recetario", label: "Recetario", path: "/recetario", icon: "📖", roles: ["Super Root", "Root"] },
   { slug: "recetario", label: "Recetas", path: "/recetario/ver", icon: "🍲", roles: ["Super Root", "Root", "Cocina"] },
-  // Tareas/Rutina diaria: sin filtro de roles, visible para los 6 roles.
-  // Administrar plantillas: solo Root/Super Root (el backend valida el permiso).
+  // Tareas/Rutina diaria: sin filtro de roles, visible para los 6 roles —
+  // Root/Super Root ven ahí mismo la vista de equipo con Agregar/Editar
+  // (ya no hay una pantalla "Administrar" aparte, el backend sigue
+  // validando el permiso tareas.gestionar en esos endpoints).
   { slug: "tareas", label: "Tareas", path: "/tareas", icon: "✅" },
   // Tablero compartido tipo Scrum: visible para los 6 roles (sin filtro).
   { slug: "tareas", label: "Tablero", path: "/tareas/tablero", icon: "🗒️" },
-  { slug: "tareas", label: "Administrar tareas", path: "/tareas/administrar", icon: "🗂️", roles: ["Super Root", "Root"] },
   // Gestor de usuarios: exclusivo de Root/Super Root, se ancla al final del
   // sidebar (ver MODULO_FINAL_PATH en RoleNav.tsx) en vez de mezclarse con el
   // resto de módulos operativos del día a día.

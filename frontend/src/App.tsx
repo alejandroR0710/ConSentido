@@ -28,7 +28,6 @@ import { DetallePedidoPage } from "./modules/pedidos/pages/DetallePedidoPage";
 import { PedidosPage } from "./modules/pedidos/pages/PedidosPage";
 import { RotulosPage } from "./modules/pedidos/pages/RotulosPage";
 import { UsuariosPage } from "./modules/general/pages/UsuariosPage";
-import { TareasAdminPage } from "./modules/tareas/pages/TareasAdminPage";
 import { TableroPage } from "./modules/tareas/pages/TableroPage";
 import { TareasPage } from "./modules/tareas/pages/TareasPage";
 import { RecetaDetallePage } from "./modules/recetario/pages/RecetaDetallePage";
@@ -91,7 +90,6 @@ export default function App() {
         <Route path="/menu" element={<MenuPage />} />
         <Route path="/tareas" element={<TareasPage />} />
         <Route path="/tareas/tablero" element={<TableroPage />} />
-        <Route path="/tareas/administrar" element={<TareasAdminPage />} />
         <Route path="/usuarios" element={<UsuariosPage />} />
       </Route>
 

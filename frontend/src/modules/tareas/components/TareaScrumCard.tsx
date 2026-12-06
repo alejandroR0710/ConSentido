@@ -70,6 +70,7 @@ export function TareaScrumCard({
           {tarea.descripcion && (
             <p className="text-xs text-brand-ink/70 dark:text-brand-vanilla/70">{tarea.descripcion}</p>
           )}
+          <p className="text-xs text-brand-ink/60 dark:text-brand-vanilla/60">{tarea.area}</p>
         </div>
       </div>
 

@@ -9,39 +9,30 @@ import {
   unirseATarea,
   type TareaScrumConParticipantes,
 } from "../api";
+import { HoySemanaToggle } from "../components/HoySemanaToggle";
 import { NuevaTareaScrumModal } from "../components/NuevaTareaScrumModal";
 import { TareaScrumCard } from "../components/TareaScrumCard";
-
-function fechaISOHoy(): string {
-  const hoy = new Date();
-  return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}-${String(hoy.getDate()).padStart(2, "0")}`;
-}
-
-interface Columna {
-  area: string;
-  tareas: TareaScrumConParticipantes[];
-}
-
-/** Agrupa las tareas del tablero por `area`, en orden alfabético (el backend
- *  no garantiza un orden de áreas particular). */
-function agruparPorArea(tareas: TareaScrumConParticipantes[]): Columna[] {
-  const areas = Array.from(new Set(tareas.map((t) => t.area))).sort((a, b) => a.localeCompare(b));
-  return areas.map((area) => ({ area, tareas: tareas.filter((t) => t.area === area) }));
-}
+import { fechaISOHoy, formatearFechaLarga } from "../fechas";
 
 /**
- * "Tablero": tareas compartidas del día (tipo Scrum), agrupadas por área,
- * con unirse/salir/cerrar. Sin ruta de menú todavía (la agrega Task 8,
- * junto con el resto de páginas de este módulo, en
- * `modules-meta.ts`/`App.tsx`) — este componente no depende de eso.
+ * "Tablero": tareas compartidas del día (tipo Scrum) — mismo look Hoy/Semana
+ * + Pendientes/Completadas que TareasPage (acoplado a pedido del cliente,
+ * 2026-12-06), en vez de las 3 columnas por área que tenía antes. Sigue
+ * siendo su propio modelo (área + participantes que se unen/salen), no se
+ * fusiona con la rutina diaria de TareasPage.
  */
 export function TableroPage() {
   const { usuario } = useAuth();
   // El backend ya deja a Root/Super Root cerrar cualquier tarea sin estar
-  // unidos (tareas.gestionar, ver tareas.service.ts::cerrarTareaScrum) —
+  // unidos (tareas.gestionar, ver tareas.service.ts::cambiarEstadoTareaScrum) —
   // esto es lo que le da a esa capacidad una forma de usarse desde la pantalla.
   const puedeGestionar = tieneAccesoTotal(usuario?.roles);
-  const [fecha, setFecha] = useState(fechaISOHoy());
+  const hoy = fechaISOHoy();
+
+  const [vista, setVista] = useState<"hoy" | "semana">("hoy");
+  const [fechaSemana, setFechaSemana] = useState(hoy);
+  const fechaActiva = vista === "hoy" ? hoy : fechaSemana;
+
   const [tareas, setTareas] = useState<TareaScrumConParticipantes[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +43,7 @@ export function TableroPage() {
 
   async function cargar() {
     try {
-      setTareas(await listarTablero(fecha));
+      setTareas(await listarTablero(fechaActiva));
       setError(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "No se pudo cargar el tablero");
@@ -65,7 +56,7 @@ export function TableroPage() {
     setLoading(true);
     cargar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fecha]);
+  }, [fechaActiva]);
 
   async function onUnirse(id: string) {
     setGuardandoId(id);
@@ -96,23 +87,6 @@ export function TableroPage() {
     }
   }
 
-  // Pasar entre abierta/en_progreso — SUSPENDIDO a pedido del cliente
-  // (2026-12-06): la pantalla ahora es un checkbox simple (ver TareaScrumCard),
-  // se deja esta función comentada por si hace falta reactivar el estado
-  // intermedio "en_progreso" más adelante.
-  // async function onCambiarEstado(id: string, estado: "abierta" | "en_progreso") {
-  //   setGuardandoId(id);
-  //   try {
-  //     await cambiarEstadoTareaScrum(id, estado);
-  //     setError(null);
-  //   } catch (err) {
-  //     setError(err instanceof ApiError ? err.message : "No se pudo cambiar el estado de la tarea");
-  //   } finally {
-  //     await cargar();
-  //     setGuardandoId(null);
-  //   }
-  // }
-
   async function onCerrar(id: string) {
     // Cerrar es compartido e irreversible desde esta pantalla (no hay botón
     // para reabrir) — un toque de más no debería cerrarla por accidente.
@@ -129,33 +103,39 @@ export function TableroPage() {
     }
   }
 
-  const columnas = agruparPorArea(tareas);
+  const pendientes = tareas.filter((t) => t.estado !== "cerrada");
+  const completadas = tareas.filter((t) => t.estado === "cerrada");
+  const areasSugeridas = Array.from(new Set(tareas.map((t) => t.area))).sort((a, b) => a.localeCompare(b));
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
+      <div>
+        <h1 className="text-xl font-semibold text-brand-green-700 dark:text-brand-vanilla">Tablero</h1>
+        <p className="text-sm text-brand-ink/70 dark:text-brand-vanilla/70">
+          Tareas compartidas del día por área: únete, sal o márcalas cuando terminen.
+        </p>
+      </div>
+
+      <HoySemanaToggle
+        vista={vista}
+        onCambiarVista={setVista}
+        fechaSemana={fechaSemana}
+        onCambiarFechaSemana={setFechaSemana}
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-semibold text-brand-green-700 dark:text-brand-vanilla">Tablero</h1>
-          <p className="text-sm text-brand-ink/70 dark:text-brand-vanilla/70">
-            Tareas compartidas del día por área: únete, sal o cierra las que correspondan.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {puedeGestionar && (
-            <button
-              onClick={() => setMostrarNuevaTarea(true)}
-              className="rounded-md bg-brand-green-700 px-3 py-1.5 text-sm font-semibold text-brand-vanilla hover:bg-brand-green-600"
-            >
-              + Nueva tarea
-            </button>
-          )}
-          <input
-            type="date"
-            value={fecha}
-            onChange={(e) => setFecha(e.target.value)}
-            className="rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-3 py-1.5 text-sm text-brand-ink dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
-          />
-        </div>
+        <h2 className="text-sm font-semibold capitalize text-brand-green-700 dark:text-brand-vanilla">
+          {formatearFechaLarga(fechaActiva)}
+        </h2>
+        {puedeGestionar && (
+          <button
+            type="button"
+            onClick={() => setMostrarNuevaTarea(true)}
+            className="rounded-md bg-brand-green-700 px-4 py-2 text-sm font-semibold text-brand-vanilla hover:bg-brand-green-600"
+          >
+            + Nueva tarea
+          </button>
+        )}
       </div>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
@@ -167,14 +147,18 @@ export function TableroPage() {
           No hay tareas en el tablero para este día.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          {columnas.map((columna) => (
-            <div key={columna.area} className="flex flex-col gap-3">
-              <h2 className="text-sm font-semibold text-brand-green-700 dark:text-brand-vanilla">
-                {columna.area} <span className="text-brand-ink/50 dark:text-brand-vanilla/50">({columna.tareas.length})</span>
-              </h2>
-              <div className="flex flex-col gap-3">
-                {columna.tareas.map((tarea) => (
+        <div className="flex flex-col gap-5">
+          <section className="flex flex-col gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-brand-ink/60 dark:text-brand-vanilla/60">
+              Pendientes ({pendientes.length})
+            </h3>
+            {pendientes.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-brand-vanilla-dark p-4 text-center text-xs text-brand-ink/50 dark:border-brand-green-700 dark:text-brand-vanilla/50">
+                Nada pendiente 🎉
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {pendientes.map((tarea) => (
                   <TareaScrumCard
                     key={tarea.id}
                     tarea={tarea}
@@ -186,14 +170,36 @@ export function TableroPage() {
                   />
                 ))}
               </div>
-            </div>
-          ))}
+            )}
+          </section>
+
+          {completadas.length > 0 && (
+            <section className="flex flex-col gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-brand-ink/60 dark:text-brand-vanilla/60">
+                Completadas ({completadas.length})
+              </h3>
+              <div className="flex flex-col gap-2">
+                {completadas.map((tarea) => (
+                  <TareaScrumCard
+                    key={tarea.id}
+                    tarea={tarea}
+                    guardando={guardandoId === tarea.id}
+                    puedeGestionar={puedeGestionar}
+                    onUnirse={() => onUnirse(tarea.id)}
+                    onSalir={() => onSalir(tarea.id)}
+                    onCerrar={() => onCerrar(tarea.id)}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
       {mostrarNuevaTarea && (
         <NuevaTareaScrumModal
-          areasSugeridas={columnas.map((columna) => columna.area)}
+          areasSugeridas={areasSugeridas}
+          fechaInicial={fechaActiva}
           onCerrar={() => setMostrarNuevaTarea(false)}
           onCreada={cargar}
         />

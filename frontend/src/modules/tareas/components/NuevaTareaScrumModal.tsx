@@ -2,19 +2,19 @@ import { useState } from "react";
 import { ApiError } from "../../../shared/api/client";
 import { Modal } from "../../../shared/components/Modal";
 import { crearTareaScrum } from "../api";
+import { fechaISOHoy } from "../fechas";
 
 interface NuevaTareaScrumModalProps {
   /** Áreas ya usadas en las tareas del tablero cargado — solo son
    *  sugerencias del `<datalist>`, el campo de área sigue siendo texto
    *  libre (no restringe a esta lista). */
   areasSugeridas: string[];
+  /** Día desde donde se abrió (Hoy/Semana) — precarga la fecha en vez de
+   *  siempre "hoy", para crear una tarea directo sobre el día que se está
+   *  viendo. */
+  fechaInicial: string;
   onCerrar: () => void;
   onCreada: () => Promise<void> | void;
-}
-
-function fechaISOHoy(): string {
-  const hoy = new Date();
-  return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}-${String(hoy.getDate()).padStart(2, "0")}`;
 }
 
 const campoClase =
@@ -31,11 +31,11 @@ const etiquetaClase = "mb-1 block text-xs font-medium text-brand-ink/80 dark:tex
  * ("Cocina" vs "cocina"), pero no restringe a esa lista — permite crear
  * áreas nuevas.
  */
-export function NuevaTareaScrumModal({ areasSugeridas, onCerrar, onCreada }: NuevaTareaScrumModalProps) {
+export function NuevaTareaScrumModal({ areasSugeridas, fechaInicial, onCerrar, onCreada }: NuevaTareaScrumModalProps) {
   const [titulo, setTitulo] = useState("");
   const [area, setArea] = useState("");
   const [descripcion, setDescripcion] = useState("");
-  const [fecha, setFecha] = useState(fechaISOHoy());
+  const [fecha, setFecha] = useState(fechaInicial || fechaISOHoy());
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

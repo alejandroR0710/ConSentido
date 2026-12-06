@@ -11,66 +11,10 @@ import {
   type InstanciaTarea,
   type TareaEquipoDia,
 } from "../api";
+import { HoySemanaToggle } from "../components/HoySemanaToggle";
 import { TareaFilaCheckbox, type FilaTarea } from "../components/TareaFilaCheckbox";
 import { TareaFormModal } from "../components/TareaFormModal";
-
-function fechaISOHoy(): string {
-  const hoy = new Date();
-  return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}-${String(hoy.getDate()).padStart(2, "0")}`;
-}
-
-/** `fecha` es un DATE puro ('YYYY-MM-DD'): se arma con el constructor de 3
- *  argumentos para que quede en hora LOCAL (mismo criterio que otras
- *  pantallas del proyecto, ver TalleresPage.tsx::formatearFecha). */
-function aFecha(fechaISO: string): Date {
-  const [anio, mes, dia] = fechaISO.split("-").map(Number);
-  return new Date(anio, mes - 1, dia);
-}
-
-function aISO(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function sumarDias(fechaISO: string, n: number): string {
-  const d = aFecha(fechaISO);
-  d.setDate(d.getDate() + n);
-  return aISO(d);
-}
-
-/** Lunes de la semana que contiene `fechaISO` — mismo criterio (lunes=inicio
- *  de semana) que CalendarioTalleres.tsx/CajaHistorialPage.tsx. */
-function lunesDeLaSemana(fechaISO: string): string {
-  const d = aFecha(fechaISO);
-  const offset = (d.getDay() + 6) % 7;
-  d.setDate(d.getDate() - offset);
-  return aISO(d);
-}
-
-const DIA_CORTO = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
-
-function diasDeLaSemana(fechaISO: string): { iso: string; etiqueta: string }[] {
-  const lunes = lunesDeLaSemana(fechaISO);
-  return Array.from({ length: 7 }, (_, i) => {
-    const iso = sumarDias(lunes, i);
-    return { iso, etiqueta: DIA_CORTO[aFecha(iso).getDay()] };
-  });
-}
-
-function formatearFechaLarga(fechaISO: string): string {
-  return aFecha(fechaISO).toLocaleDateString("es", { weekday: "long", day: "2-digit", month: "long" });
-}
-
-function claseToggle(activo: boolean): string {
-  return activo
-    ? "flex-1 rounded-md bg-brand-green-700 px-4 py-2 text-sm font-semibold text-brand-vanilla"
-    : "flex-1 rounded-md border border-brand-vanilla-dark px-4 py-2 text-sm font-medium text-brand-ink dark:border-brand-green-700 dark:text-brand-vanilla";
-}
-
-function clasePill(activo: boolean): string {
-  return activo
-    ? "shrink-0 rounded-md bg-brand-green-700 px-3 py-2 text-xs font-semibold text-brand-vanilla"
-    : "shrink-0 rounded-md border border-brand-vanilla-dark px-3 py-2 text-xs font-medium text-brand-ink dark:border-brand-green-700 dark:text-brand-vanilla";
-}
+import { fechaISOHoy, formatearFechaLarga } from "../fechas";
 
 interface FilaConPlantilla extends FilaTarea {
   plantillaId: string;
@@ -195,45 +139,12 @@ export function TareasPage() {
         <p className="text-sm text-brand-ink/70 dark:text-brand-vanilla/70">Rutina diaria del equipo.</p>
       </div>
 
-      <div className="flex gap-2">
-        <button type="button" onClick={() => setVista("hoy")} className={claseToggle(vista === "hoy")}>
-          Hoy
-        </button>
-        <button type="button" onClick={() => setVista("semana")} className={claseToggle(vista === "semana")}>
-          Semana
-        </button>
-      </div>
-
-      {vista === "semana" && (
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setFechaSemana((f) => sumarDias(f, -7))}
-            className="shrink-0 rounded-md border border-brand-vanilla-dark px-2 py-1.5 text-sm dark:border-brand-green-700"
-          >
-            ←
-          </button>
-          <div className="flex flex-1 gap-1 overflow-x-auto">
-            {diasDeLaSemana(fechaSemana).map((d) => (
-              <button
-                key={d.iso}
-                type="button"
-                onClick={() => setFechaSemana(d.iso)}
-                className={clasePill(d.iso === fechaSemana)}
-              >
-                {d.etiqueta}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => setFechaSemana((f) => sumarDias(f, 7))}
-            className="shrink-0 rounded-md border border-brand-vanilla-dark px-2 py-1.5 text-sm dark:border-brand-green-700"
-          >
-            →
-          </button>
-        </div>
-      )}
+      <HoySemanaToggle
+        vista={vista}
+        onCambiarVista={setVista}
+        fechaSemana={fechaSemana}
+        onCambiarFechaSemana={setFechaSemana}
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold capitalize text-brand-green-700 dark:text-brand-vanilla">

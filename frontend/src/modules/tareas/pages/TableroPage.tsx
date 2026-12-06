@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiError } from "../../../shared/api/client";
 import { tieneAccesoTotal } from "../../../shared/auth/roles";
 import { useAuth } from "../../../shared/auth/useAuth";
+import { Modal } from "../../../shared/components/Modal";
 import {
   cambiarEstadoTareaScrum,
   listarTablero,
@@ -40,6 +41,9 @@ export function TableroPage() {
   // tarjeta se deshabilita, el resto del tablero sigue siendo interactivo.
   const [guardandoId, setGuardandoId] = useState<string | null>(null);
   const [mostrarNuevaTarea, setMostrarNuevaTarea] = useState(false);
+  // id de la tarea pendiente de confirmar el cierre — null = ningún modal de
+  // confirmación abierto.
+  const [confirmandoCerrarId, setConfirmandoCerrarId] = useState<string | null>(null);
 
   async function cargar() {
     try {
@@ -87,10 +91,14 @@ export function TableroPage() {
     }
   }
 
-  async function onCerrar(id: string) {
-    // Cerrar es compartido e irreversible desde esta pantalla (no hay botón
-    // para reabrir) — un toque de más no debería cerrarla por accidente.
-    if (!confirm("¿Cerrar esta tarea? Quedará cerrada para todos los que participan, no se puede deshacer.")) return;
+  // Cerrar es compartido e irreversible desde esta pantalla (no hay botón
+  // para reabrir) — se confirma con un modal propio (no el confirm() nativo
+  // del navegador) antes de llamar a la API, un toque de más no debería
+  // cerrarla por accidente.
+  async function confirmarCerrar() {
+    const id = confirmandoCerrarId;
+    if (!id) return;
+    setConfirmandoCerrarId(null);
     setGuardandoId(id);
     try {
       await cambiarEstadoTareaScrum(id, "cerrada");
@@ -166,7 +174,7 @@ export function TableroPage() {
                     puedeGestionar={puedeGestionar}
                     onUnirse={() => onUnirse(tarea.id)}
                     onSalir={() => onSalir(tarea.id)}
-                    onCerrar={() => onCerrar(tarea.id)}
+                    onCerrar={() => setConfirmandoCerrarId(tarea.id)}
                   />
                 ))}
               </div>
@@ -187,7 +195,7 @@ export function TableroPage() {
                     puedeGestionar={puedeGestionar}
                     onUnirse={() => onUnirse(tarea.id)}
                     onSalir={() => onSalir(tarea.id)}
-                    onCerrar={() => onCerrar(tarea.id)}
+                    onCerrar={() => setConfirmandoCerrarId(tarea.id)}
                   />
                 ))}
               </div>
@@ -203,6 +211,33 @@ export function TableroPage() {
           onCerrar={() => setMostrarNuevaTarea(false)}
           onCreada={cargar}
         />
+      )}
+
+      {confirmandoCerrarId && (
+        <Modal
+          titulo="Cerrar tarea"
+          onCerrar={() => setConfirmandoCerrarId(null)}
+          tono="advertencia"
+          maxWidth="sm:max-w-sm"
+        >
+          <p className="mb-4 text-sm text-brand-ink dark:text-brand-vanilla">
+            ¿Cerrar esta tarea? Quedará cerrada para todos los que participan, no se puede deshacer.
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setConfirmandoCerrarId(null)}
+              className="flex-1 rounded-md border border-brand-vanilla-dark px-4 py-3 font-medium dark:border-brand-green-700"
+            >
+              Cancelar
+            </button>
+            <button
+              onClick={confirmarCerrar}
+              className="flex-1 rounded-md bg-brand-green-700 px-4 py-3 font-semibold text-brand-vanilla hover:bg-brand-green-600"
+            >
+              Sí, cerrar
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   );

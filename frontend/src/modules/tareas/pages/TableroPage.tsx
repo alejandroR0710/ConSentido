@@ -96,19 +96,22 @@ export function TableroPage() {
     }
   }
 
-  // Pasar entre abierta/en_progreso es libre y reversible — sin confirmación.
-  async function onCambiarEstado(id: string, estado: "abierta" | "en_progreso") {
-    setGuardandoId(id);
-    try {
-      await cambiarEstadoTareaScrum(id, estado);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "No se pudo cambiar el estado de la tarea");
-    } finally {
-      await cargar();
-      setGuardandoId(null);
-    }
-  }
+  // Pasar entre abierta/en_progreso — SUSPENDIDO a pedido del cliente
+  // (2026-12-06): la pantalla ahora es un checkbox simple (ver TareaScrumCard),
+  // se deja esta función comentada por si hace falta reactivar el estado
+  // intermedio "en_progreso" más adelante.
+  // async function onCambiarEstado(id: string, estado: "abierta" | "en_progreso") {
+  //   setGuardandoId(id);
+  //   try {
+  //     await cambiarEstadoTareaScrum(id, estado);
+  //     setError(null);
+  //   } catch (err) {
+  //     setError(err instanceof ApiError ? err.message : "No se pudo cambiar el estado de la tarea");
+  //   } finally {
+  //     await cargar();
+  //     setGuardandoId(null);
+  //   }
+  // }
 
   async function onCerrar(id: string) {
     // Cerrar es compartido e irreversible desde esta pantalla (no hay botón
@@ -179,7 +182,6 @@ export function TableroPage() {
                     puedeGestionar={puedeGestionar}
                     onUnirse={() => onUnirse(tarea.id)}
                     onSalir={() => onSalir(tarea.id)}
-                    onCambiarEstado={(estado) => onCambiarEstado(tarea.id, estado)}
                     onCerrar={() => onCerrar(tarea.id)}
                   />
                 ))}

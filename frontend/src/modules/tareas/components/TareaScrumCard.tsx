@@ -2,51 +2,41 @@ import type { TareaScrumConParticipantes } from "../api";
 
 interface TareaScrumCardProps {
   tarea: TareaScrumConParticipantes;
-  /** true mientras esta tarjeta tiene una acción (unirse/salir/estado) en
+  /** true mientras esta tarjeta tiene una acción (unirse/salir/cerrar) en
    *  vuelo — deshabilita sus propios controles sin bloquear el resto del
    *  tablero. */
   guardando?: boolean;
-  /** Root/Super Root: el backend ya les deja cambiar el estado de cualquier
-   *  tarea aunque no estén unidos (tareas.gestionar, ver
-   *  tareas.service.ts::cambiarEstadoTareaScrum) — sin esto, esa capacidad
-   *  quedaba sin ninguna forma de usarse desde la pantalla. */
+  /** Root/Super Root: el backend ya les deja cerrar cualquier tarea aunque
+   *  no estén unidos (tareas.gestionar, ver tareas.service.ts::cambiarEstadoTareaScrum)
+   *  — sin esto, esa capacidad quedaba sin ninguna forma de usarse desde la
+   *  pantalla. */
   puedeGestionar?: boolean;
   onUnirse: () => void;
   onSalir: () => void;
-  /** Pasar de abierta<->en_progreso — libre, sin confirmación (reversible). */
-  onCambiarEstado: (estado: "abierta" | "en_progreso") => void;
-  /** Cerrar — terminal, se confirma antes de llamarlo (ver TableroPage). */
+  /** Checkbox marcado -> cerrar. Terminal, se confirma antes de llamarlo (ver
+   *  TableroPage) — nunca se desmarca (el backend tampoco deja reabrir). */
   onCerrar: () => void;
 }
 
-// Mismos tonos pastel que ESTILO_TARJETA_ESTADO en TareaCard.tsx (rutina
-// diaria) — "abierta" reutiliza el ámbar de "pendiente", "en_progreso" el
-// azul de ahí; "cerrada" es el verde de marca, igual que "completada".
-const ESTILO_SELECT_ESTADO_SCRUM: Record<"abierta" | "en_progreso", string> = {
-  abierta: "border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/20",
-  en_progreso: "border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/20",
-};
-
-const ETIQUETA_ESTADO_SCRUM: Record<"abierta" | "en_progreso", string> = {
-  abierta: "Pendiente",
-  en_progreso: "En progreso",
-};
-
 /**
- * Tarjeta de una tarea del tablero compartido (Scrum): título, descripción,
- * participantes unidos y, según `estado`/`yaUnido`/`puedeGestionar`, los
- * controles disponibles. No llama la API — delega en los callbacks (quien
- * conoce el `id` de la tarea y decide cuándo refrescar; ver `TableroPage`).
+ * Tarjeta de una tarea del tablero compartido (Scrum): checkbox grande
+ * (pendiente/cerrada — a pedido del cliente, 2026-12-06: "tiene que ser como
+ * un check, no un cambio de estados"), título, descripción y participantes.
+ * No llama la API — delega en los callbacks (quien conoce el `id` de la
+ * tarea y decide cuándo refrescar; ver `TableroPage`).
+ *
+ * El estado intermedio "en_progreso" sigue existiendo en la base de datos
+ * (no se tocó el backend) pero esta pantalla ya no lo expone — queda
+ * suspendido, no borrado: el selector que lo usaba se deja comentado más
+ * abajo por si hay que reactivarlo.
  *
  * Reglas de visibilidad:
- * - `abierta`/`en_progreso` + puede actuar (unido o acceso total) -> selector
- *   Pendiente/En progreso (libre, sin confirmación) + "Cerrar" (con
- *   confirmación, es terminal — ver TableroPage). Si no está unido, además
- *   "Unirme".
- * - `abierta`/`en_progreso` + no puede actuar -> solo "Unirme".
- * - `cerrada` -> ningún control, solo la marca "✓ Cerrada" (tono verde
- *   pastel, nunca rojo — mismo criterio de `ESTILO_TARJETA_ESTADO` en
- *   `TareaCard.tsx`) y, si se sabe, quién la cerró.
+ * - `abierta`/`en_progreso` + puede actuar (unido o acceso total) -> checkbox
+ *   interactivo (marcarlo cierra, con confirmación — es terminal). Si no
+ *   está unido, además "Unirme".
+ * - `abierta`/`en_progreso` + no puede actuar -> checkbox deshabilitado, solo "Unirme".
+ * - `cerrada` -> checkbox marcado y deshabilitado, sin otros controles, y si
+ *   se sabe, quién la cerró.
  */
 export function TareaScrumCard({
   tarea,
@@ -54,7 +44,6 @@ export function TareaScrumCard({
   puedeGestionar = false,
   onUnirse,
   onSalir,
-  onCambiarEstado,
   onCerrar,
 }: TareaScrumCardProps) {
   const cerrada = tarea.estado === "cerrada";
@@ -66,18 +55,22 @@ export function TareaScrumCard({
         cerrada ? "opacity-60" : ""
       }`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div>
+      <div className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          checked={cerrada}
+          disabled={!puedeActuar || guardando || cerrada}
+          onChange={() => {
+            if (!cerrada) onCerrar();
+          }}
+          className="mt-0.5 h-6 w-6 shrink-0 accent-brand-green-700 disabled:opacity-50"
+        />
+        <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-brand-ink dark:text-brand-vanilla">{tarea.titulo}</p>
           {tarea.descripcion && (
             <p className="text-xs text-brand-ink/70 dark:text-brand-vanilla/70">{tarea.descripcion}</p>
           )}
         </div>
-        {cerrada && (
-          <span className="shrink-0 rounded-md border border-brand-green-100 bg-brand-green-50 px-2 py-1 text-xs font-medium text-brand-green-700 dark:border-brand-green-700 dark:bg-brand-green-700/20 dark:text-brand-vanilla">
-            ✓ Cerrada
-          </span>
-        )}
       </div>
 
       {cerrada && tarea.cerradoPorNombre && (
@@ -106,6 +99,10 @@ export function TareaScrumCard({
 
       {!cerrada && (
         <div className="flex flex-wrap items-center gap-2">
+          {/* Selector Pendiente/En progreso — SUSPENDIDO a pedido del cliente
+              (2026-12-06): el checkbox de arriba ya cierra la tarea
+              directamente. Se deja comentado (no borrado) por si hace falta
+              reactivar el estado intermedio "en_progreso" más adelante.
           {puedeActuar && (
             <select
               value={tarea.estado as "abierta" | "en_progreso"}
@@ -120,6 +117,7 @@ export function TareaScrumCard({
               ))}
             </select>
           )}
+          */}
           {tarea.yaUnido && (
             <button
               onClick={onSalir}
@@ -136,15 +134,6 @@ export function TareaScrumCard({
               className="rounded-md bg-brand-green-700 px-3 py-1 text-xs font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
             >
               Unirme
-            </button>
-          )}
-          {puedeActuar && (
-            <button
-              onClick={onCerrar}
-              disabled={guardando}
-              className="rounded-md border border-brand-vanilla-dark px-3 py-1 text-xs text-brand-ink disabled:opacity-60 dark:border-brand-green-700 dark:text-brand-vanilla"
-            >
-              Cerrar
             </button>
           )}
         </div>

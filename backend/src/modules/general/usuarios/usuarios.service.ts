@@ -12,17 +12,17 @@ const ROLES_PROTEGIDOS = new Set(["Root", "Super Root"]);
 
 export interface ActorUsuario {
   usuarioId: string;
-  rolId: number;
+  rolIds: number[];
 }
 
 function normalizarIdentificador(tipo: "email" | "documento", valor: string) {
   return tipo === "email" ? valor.trim().toLowerCase() : valor.trim();
 }
 
-async function obtenerRolNombreActor(actor: ActorUsuario): Promise<string> {
-  const rol = await repo.getRolById(actor.rolId);
-  if (!rol) throw Errors.forbidden("Tu rol ya no existe");
-  return rol.nombre;
+async function obtenerRolesNombresActor(actor: ActorUsuario): Promise<string[]> {
+  const roles = await repo.getRolesByIds(actor.rolIds);
+  if (roles.length === 0) throw Errors.forbidden("Tu rol ya no existe");
+  return roles.map((r) => r.nombre);
 }
 
 export async function listarUsuarios() {
@@ -34,11 +34,11 @@ export async function listarRoles() {
 }
 
 export async function crearUsuario(input: CrearUsuarioInput, actor: ActorUsuario) {
-  const rolDestino = await repo.getRolById(input.rolId);
-  if (!rolDestino) throw Errors.badRequest("Rol no encontrado");
+  const rolesDestino = await repo.getRolesByIds(input.rolIds);
+  if (rolesDestino.length !== new Set(input.rolIds).size) throw Errors.badRequest("Rol no encontrado");
 
-  const rolActor = await obtenerRolNombreActor(actor);
-  if (rolActor !== "Super Root" && ROLES_PROTEGIDOS.has(rolDestino.nombre)) {
+  const rolesActor = await obtenerRolesNombresActor(actor);
+  if (!rolesActor.includes("Super Root") && rolesDestino.some((r) => ROLES_PROTEGIDOS.has(r.nombre))) {
     throw Errors.forbidden("Solo Super Root puede crear cuentas Root o Super Root");
   }
 
@@ -50,7 +50,7 @@ export async function crearUsuario(input: CrearUsuarioInput, actor: ActorUsuario
       email: input.tipoIdentificador === "email" ? valor : null,
       numeroDocumento: input.tipoIdentificador === "documento" ? valor : null,
       passwordHash,
-      rolId: input.rolId,
+      rolIds: input.rolIds,
     });
   } catch (err) {
     if (err instanceof Error && (err as { code?: string }).code === "23505") {
@@ -69,15 +69,15 @@ export async function editarUsuario(id: string, input: EditarUsuarioInput, actor
     throw Errors.forbidden("No puedes desactivar tu propia cuenta");
   }
 
-  const rolActor = await obtenerRolNombreActor(actor);
-  if (rolActor !== "Super Root") {
-    if (ROLES_PROTEGIDOS.has(objetivo.rol_nombre)) {
+  const rolesActor = await obtenerRolesNombresActor(actor);
+  if (!rolesActor.includes("Super Root")) {
+    if (objetivo.roles.some((r) => ROLES_PROTEGIDOS.has(r.nombre))) {
       throw Errors.forbidden("Solo Super Root puede editar cuentas Root o Super Root");
     }
-    if (input.rolId !== undefined) {
-      const rolNuevo = await repo.getRolById(input.rolId);
-      if (!rolNuevo) throw Errors.badRequest("Rol no encontrado");
-      if (ROLES_PROTEGIDOS.has(rolNuevo.nombre)) {
+    if (input.rolIds !== undefined) {
+      const rolesNuevos = await repo.getRolesByIds(input.rolIds);
+      if (rolesNuevos.length !== new Set(input.rolIds).size) throw Errors.badRequest("Rol no encontrado");
+      if (rolesNuevos.some((r) => ROLES_PROTEGIDOS.has(r.nombre))) {
         throw Errors.forbidden("Solo Super Root puede asignar el rol Root o Super Root");
       }
     }
@@ -92,7 +92,7 @@ export async function editarUsuario(id: string, input: EditarUsuarioInput, actor
     const actualizado = await repo.actualizarUsuario(id, {
       nombre: input.nombre,
       passwordHash,
-      rolId: input.rolId,
+      rolIds: input.rolIds,
       activo: input.activo,
       identificador,
     });
@@ -122,8 +122,8 @@ export async function eliminarUsuario(id: string, actor: ActorUsuario): Promise<
     throw Errors.forbidden("No puedes eliminar tu propia cuenta");
   }
 
-  const rolActor = await obtenerRolNombreActor(actor);
-  if (rolActor !== "Super Root" && ROLES_PROTEGIDOS.has(objetivo.rol_nombre)) {
+  const rolesActor = await obtenerRolesNombresActor(actor);
+  if (!rolesActor.includes("Super Root") && objetivo.roles.some((r) => ROLES_PROTEGIDOS.has(r.nombre))) {
     throw Errors.forbidden("Solo Super Root puede eliminar cuentas Root o Super Root");
   }
 

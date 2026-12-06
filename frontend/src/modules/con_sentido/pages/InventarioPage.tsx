@@ -46,7 +46,7 @@ export function InventarioConSentidoPage() {
         </Link>
       </div>
 
-      {tieneAccesoTotal(usuario?.rol) && (
+      {tieneAccesoTotal(usuario?.roles) && (
         <div className="grid gap-4 sm:grid-cols-2">
           <CategoriasAreaPanel />
           <CompararStockEcommercePanel />

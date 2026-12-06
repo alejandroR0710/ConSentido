@@ -42,7 +42,7 @@ export function InventarioPage() {
   // Ajustar stock a mano y editar/eliminar un producto ya creado es
   // exclusivo de Root/Super Root (el backend también lo valida) — crear
   // producto y registrar entrada siguen siendo del día a día de Cocina.
-  const puedeEditarOAjustar = tieneAccesoTotal(usuario?.rol);
+  const puedeEditarOAjustar = tieneAccesoTotal(usuario?.roles);
 
   const [productos, setProductos] = useState<InventarioProducto[]>([]);
   const [categorias, setCategorias] = useState<CategoriaInventario[]>([]);

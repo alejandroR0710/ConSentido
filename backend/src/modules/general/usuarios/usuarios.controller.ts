@@ -4,7 +4,7 @@ import { crearUsuarioSchema, editarUsuarioSchema } from "./usuarios.schema";
 import * as service from "./usuarios.service";
 
 function actorDe(req: Request) {
-  return { usuarioId: req.auth!.usuarioId, rolId: req.auth!.rolId };
+  return { usuarioId: req.auth!.usuarioId, rolIds: req.auth!.rolIds };
 }
 
 export async function listarUsuariosController(_req: Request, res: Response) {

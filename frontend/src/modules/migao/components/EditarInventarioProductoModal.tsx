@@ -35,7 +35,7 @@ export function EditarInventarioProductoModal({
   // Solo Super Root puede forzar el borrado aunque el producto ya tenga
   // movimientos/recetas asociadas (el backend valida el permiso igual); a
   // cualquier otro rol el backend le sigue bloqueando ese caso.
-  const esSuperRoot = usuario?.rol === "Super Root";
+  const esSuperRoot = usuario?.roles.includes("Super Root") ?? false;
 
   const [nombre, setNombre] = useState(producto.nombre);
   const [categoriaId, setCategoriaId] = useState<number | "">(producto.categoria_id ?? "");

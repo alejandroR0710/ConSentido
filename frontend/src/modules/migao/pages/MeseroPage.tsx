@@ -44,7 +44,7 @@ export function MeseroPage() {
   // pantallas de Migao) y sí deben ver/elegir mesas "administrativa" — la
   // restricción es solo para quien no tiene migao.mesas.usar_administrativa
   // (Mesero real). El backend vuelve a validar esto de todas formas.
-  const puedeVerAdministrativas = tieneAccesoTotal(usuario?.rol);
+  const puedeVerAdministrativas = tieneAccesoTotal(usuario?.roles);
   const [ordenes, setOrdenes] = useState<OrdenResumen[]>([]);
   const [productos, setProductos] = useState<Producto[]>([]);
   const [mesasLayout, setMesasLayout] = useState<Mesa[]>([]);

@@ -12,7 +12,7 @@ import { MaterialesTab } from "../components/MaterialesTab";
  *  pestaña "Materiales", editables sin tocar código. */
 export function CalculadoraVelasPage() {
   const { usuario } = useAuth();
-  const puedeVer = tieneAccesoTotal(usuario?.rol);
+  const puedeVer = tieneAccesoTotal(usuario?.roles);
   const [tab, setTab] = useState<"calculadora" | "materiales">("calculadora");
 
   if (!puedeVer) {

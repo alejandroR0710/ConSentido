@@ -163,7 +163,7 @@ function MesGrid({ anio, mesIdx, porFecha, maxAbs, hoyISO, onSeleccionar }: MesG
 
 export function CajaHistorialPage() {
   const { usuario } = useAuth();
-  const esSuperRoot = usuario?.rol === "Super Root";
+  const esSuperRoot = usuario?.roles.includes("Super Root") ?? false;
 
   const anioActual = new Date().getFullYear();
   const [anio, setAnio] = useState(anioActual);
@@ -335,7 +335,7 @@ export function CajaHistorialPage() {
 
   // Vista exclusiva de Root/Super Root: el Cajero opera desde "Caja General"
   // pero no tiene por qué auditar el historial de ingresos/egresos.
-  if (!tieneAccesoTotal(usuario?.rol)) {
+  if (!tieneAccesoTotal(usuario?.roles)) {
     return <Navigate to="/caja" replace />;
   }
 

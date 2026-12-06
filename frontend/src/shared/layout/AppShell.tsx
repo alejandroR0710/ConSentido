@@ -78,7 +78,7 @@ export function AppShell() {
     <RefrescoProvider>
       <CuentasMinimizadasProvider>
         <IngresosMinimizadosProvider>
-        {tieneAccesoTotal(usuario.rol) && <ComponenteAlarmaPedidos />}
+        {tieneAccesoTotal(usuario.roles) && <ComponenteAlarmaPedidos />}
         <div className="min-h-screen bg-brand-vanilla text-brand-ink dark:bg-brand-green-900 dark:text-brand-vanilla">
         <header className="flex items-center justify-between border-b border-brand-vanilla-dark px-4 py-3 dark:border-brand-green-700">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -98,7 +98,7 @@ export function AppShell() {
             <span className="hidden sm:inline">{usuario.nombre}</span>
             <BotonLeadExterno />
             <BotonTema />
-            {tieneAccesoTotal(usuario.rol) && (
+            {tieneAccesoTotal(usuario.roles) && (
               <Link
                 to="/vales"
                 aria-label="Vales"
@@ -120,7 +120,7 @@ export function AppShell() {
 
         <div className="mx-auto flex max-w-6xl">
           <aside className="sticky top-0 hidden h-[calc(100svh-57px)] w-56 shrink-0 border-r border-brand-vanilla-dark p-3 lg:block dark:border-brand-green-700">
-            <RoleNav modulosPermitidos={usuario.modulos} rol={usuario.rol} />
+            <RoleNav modulosPermitidos={usuario.modulos} roles={usuario.roles} />
           </aside>
 
           {/* min-w-0: sin esto un hijo flex no puede quedar más angosto que su
@@ -148,7 +148,7 @@ export function AppShell() {
                 hacía que el menú entero se achicara de ancho. */}
             <RoleNav
               modulosPermitidos={usuario.modulos}
-              rol={usuario.rol}
+              roles={usuario.roles}
               onNavigate={() => setMenuAbierto(false)}
             />
           </Modal>

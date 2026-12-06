@@ -27,7 +27,7 @@ function estimarTamanoMesa(capacidad: number): { ancho: number; alto: number } {
  *  editan (ver FloorPlanCanvas modo="seleccionar"/"ver"). */
 export function EditorMesasPage() {
   const { usuario } = useAuth();
-  const puedeEditar = tieneAccesoTotal(usuario?.rol);
+  const puedeEditar = tieneAccesoTotal(usuario?.roles);
 
   const [mesas, setMesas] = useState<Mesa[]>([]);
   const [piso, setPiso] = useState<1 | 2 | 3>(1);

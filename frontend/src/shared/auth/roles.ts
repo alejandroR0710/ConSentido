@@ -6,6 +6,6 @@
  *  rol === "Super Root" exactamente, nunca con este helper. */
 const ROLES_ACCESO_TOTAL = ["Super Root", "Root"];
 
-export function tieneAccesoTotal(rol: string | undefined): boolean {
-  return !!rol && ROLES_ACCESO_TOTAL.includes(rol);
+export function tieneAccesoTotal(roles: string[] | undefined): boolean {
+  return !!roles && roles.some((r) => ROLES_ACCESO_TOTAL.includes(r));
 }

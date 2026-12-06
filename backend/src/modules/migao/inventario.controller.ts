@@ -45,13 +45,13 @@ export async function editarInventarioProductoController(req: Request, res: Resp
 
 export async function eliminarInventarioProductoController(req: Request, res: Response) {
   const forzar = req.query.forzar === "true";
-  await service.eliminarProducto(req.params.id, req.auth!.rolId, forzar);
+  await service.eliminarProducto(req.params.id, req.auth!.rolIds, forzar);
   return ok(res, { eliminado: true });
 }
 
 export async function registrarMovimientoInventarioController(req: Request, res: Response) {
   const data = registrarMovimientoInventarioSchema.parse(req.body);
-  const resultado = await service.registrarMovimiento(data, req.auth!.usuarioId, req.auth!.rolId);
+  const resultado = await service.registrarMovimiento(data, req.auth!.usuarioId, req.auth!.rolIds);
   return created(res, resultado);
 }
 

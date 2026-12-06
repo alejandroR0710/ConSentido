@@ -44,7 +44,8 @@ export async function listSuscripcionesPorRol(rolNombre: string): Promise<PushSu
   const result = await pool.query(
     `SELECT ps.* FROM push_subscriptions ps
        JOIN usuarios u ON u.id = ps.usuario_id
-       JOIN roles r ON r.id = u.rol_id
+       JOIN usuarios_roles ur ON ur.usuario_id = u.id
+       JOIN roles r ON r.id = ur.rol_id
       WHERE r.nombre = $1`,
     [rolNombre],
   );

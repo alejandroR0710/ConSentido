@@ -68,7 +68,7 @@ export async function crearVale(input: CrearValeInput, usuarioId: string) {
   if ("fuente" in input && input.fuente === "dueno") {
     // input.duenoId ya viene garantizado por el refine del schema (Task 2).
     const dueno = await getUsuarioById(input.duenoId!);
-    if (!dueno || !ROLES_DUENO.has(dueno.rol_nombre) || !usuarioActivo(dueno)) {
+    if (!dueno || !dueno.roles.some((r) => ROLES_DUENO.has(r.nombre)) || !usuarioActivo(dueno)) {
       throw Errors.badRequest("El dueño elegido no es una cuenta Root o Super Root activa y válida");
     }
     duenoId = dueno.id;

@@ -148,7 +148,9 @@ export function RepartirPropinasModal({ onCerrar, onRepartido }: RepartirPropina
         // Super Root queda afuera: la propina se reparte entre el equipo, no
         // tiene sentido ofrecerlo como destinatario. Los usuarios eliminados
         // o desactivados tampoco deben aparecer como destinatarios posibles.
-        setUsuarios(listaUsuarios.filter((u) => u.rol_nombre !== "Super Root" && u.activo && !u.deleted_at));
+        setUsuarios(
+          listaUsuarios.filter((u) => !u.roles.some((r) => r.nombre === "Super Root") && u.activo && !u.deleted_at),
+        );
       } catch (err) {
         if (!cancelado) setError(err instanceof ApiError ? err.message : "No se pudieron cargar los días pendientes");
       } finally {

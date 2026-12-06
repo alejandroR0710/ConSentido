@@ -135,6 +135,11 @@ export const analyticsApi = {
     apiFetch<AnalyticsPedidos>(`/analytics/pedidos?desde=${desde}&hasta=${hasta}`),
 };
 
+export interface Rol {
+  id: number;
+  nombre: string;
+}
+
 export interface Usuario {
   id: string;
   nombre: string;
@@ -142,17 +147,13 @@ export interface Usuario {
   // tabla usuarios) — el módulo de Usuarios elige cuál usar al crear/editar.
   email: string | null;
   numero_documento: string | null;
-  rol_id: number;
-  rol_nombre: string;
+  // Un usuario puede tener varios roles a la vez (ej. Cajero + Mesero): sus
+  // permisos/módulos son la unión de todos.
+  roles: Rol[];
   activo: boolean;
   deleted_at: string | null;
   ultimo_login: string | null;
   created_at: string;
-}
-
-export interface Rol {
-  id: number;
-  nombre: string;
 }
 
 export type TipoIdentificador = "email" | "documento";
@@ -163,7 +164,7 @@ export const usuariosApi = {
   crear: (input: {
     nombre: string;
     password: string;
-    rolId: number;
+    rolIds: number[];
     tipoIdentificador: TipoIdentificador;
     identificador: string;
   }) => apiFetch<Usuario>("/usuarios", { method: "POST", body: input }),
@@ -172,7 +173,7 @@ export const usuariosApi = {
     input: {
       nombre?: string;
       password?: string;
-      rolId?: number;
+      rolIds?: number[];
       activo?: boolean;
       tipoIdentificador?: TipoIdentificador;
       identificador?: string;

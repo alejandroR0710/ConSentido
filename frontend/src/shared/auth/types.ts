@@ -6,8 +6,9 @@ export interface UsuarioSesion {
   // creó la cuenta.
   email: string | null;
   numeroDocumento: string | null;
-  rolId: number;
-  rol: string; // nombre del rol: "Super Root", "Cajero", "Cocina", "Mesero"...
+  // Un usuario puede tener varios roles a la vez (ej. Cajero + Mesero): sus
+  // permisos, módulos y navegación son la UNIÓN de todos.
+  roles: string[]; // nombres de rol: "Super Root", "Cajero", "Cocina", "Mesero"...
   modulos: string[]; // slugs de módulos permitidos: insumos, talleres, con_sentido, migao, pedidos, general
 }
 

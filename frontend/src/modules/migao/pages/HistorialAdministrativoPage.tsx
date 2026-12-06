@@ -84,7 +84,7 @@ function agruparPorDia(historial: HistorialAdministrativoEntrada[]): GrupoDiaAdm
  *  completamente aparte del pago diario real. Exclusivo de Root/Super Root. */
 export function HistorialAdministrativoPage() {
   const { usuario } = useAuth();
-  const puedeVer = tieneAccesoTotal(usuario?.rol);
+  const puedeVer = tieneAccesoTotal(usuario?.roles);
 
   const [historial, setHistorial] = useState<HistorialAdministrativoEntrada[]>([]);
   const [error, setError] = useState<string | null>(null);

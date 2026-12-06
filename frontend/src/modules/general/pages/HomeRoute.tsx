@@ -12,14 +12,21 @@ export function HomeRoute() {
   const { usuario } = useAuth();
   if (!usuario) return null;
 
-  if (ROLES_CON_DASHBOARD.includes(usuario.rol)) {
+  if (usuario.roles.some((r) => ROLES_CON_DASHBOARD.includes(r))) {
     return <DashboardPage />;
   }
 
+  // Varios roles pueden tener cada uno su propia home (ej. Cajero + Mesero) —
+  // se usa la del primero que tenga una definida.
+  const homeDeAlgunRol = usuario.roles.map((r) => ROLE_HOME[r]).find((h) => h !== undefined);
+
   const destino =
-    ROLE_HOME[usuario.rol] ??
+    homeDeAlgunRol ??
     MODULES_META.find(
-      (m) => m.slug !== "general" && usuario.modulos.includes(m.slug) && (!m.roles || m.roles.includes(usuario.rol)),
+      (m) =>
+        m.slug !== "general" &&
+        usuario.modulos.includes(m.slug) &&
+        (!m.roles || m.roles.some((r) => usuario.roles.includes(r))),
     )?.path ??
     "/login";
 

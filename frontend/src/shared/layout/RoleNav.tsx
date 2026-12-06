@@ -4,7 +4,7 @@ import { MODULES_META, MODULO_FINAL_PATH, NAV_GROUPS, ROLES_CON_DASHBOARD } from
 
 interface RoleNavProps {
   modulosPermitidos: string[];
-  rol: string;
+  roles: string[];
   onNavigate?: () => void;
 }
 
@@ -28,13 +28,13 @@ const CLASE_LINK_INACTIVO =
  * modules-meta.ts): solo un grupo abierto a la vez, el de la página activa se
  * abre solo al navegar — esto es puramente visual, no cambia qué ve cada rol.
  */
-export function RoleNav({ modulosPermitidos, rol, onNavigate }: RoleNavProps) {
+export function RoleNav({ modulosPermitidos, roles, onNavigate }: RoleNavProps) {
   const location = useLocation();
-  const esRolTransversal = ROLES_CON_DASHBOARD.includes(rol);
+  const esRolTransversal = roles.some((r) => ROLES_CON_DASHBOARD.includes(r));
   const items = MODULES_META.filter((m) => {
     if (m.path === "/") return esRolTransversal;
     if (!modulosPermitidos.includes(m.slug)) return false;
-    if (m.roles && !esRolTransversal && !m.roles.includes(rol)) return false;
+    if (m.roles && !esRolTransversal && !m.roles.some((r) => roles.includes(r))) return false;
     return true;
   });
 

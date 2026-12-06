@@ -57,7 +57,7 @@ export function MigaoPage() {
   const { usuario } = useAuth();
   // "Pago administrativo" (no genera ingreso en Caja General) es exclusivo de
   // Root/Super Root — Cajero cobra normal.
-  const puedeAdministrativo = tieneAccesoTotal(usuario?.rol);
+  const puedeAdministrativo = tieneAccesoTotal(usuario?.roles);
   const { minimizadas, minimizar, restaurar, pendienteDeRestaurar, limpiarPendienteDeRestaurar } =
     useCuentasMinimizadas();
 

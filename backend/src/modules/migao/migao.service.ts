@@ -367,9 +367,9 @@ export async function actualizarImagenProducto(id: string, imagenUrl: string) {
  * tenga `migao.mesas.usar_administrativa` (Root/Super Root) puede abrir una
  * orden en ella — Mesero/Cajero no, aunque escriban su número a mano.
  */
-export async function crearOrden(meseroId: string, rolId: number, input: CrearOrdenInput) {
+export async function crearOrden(meseroId: string, rolIds: number[], input: CrearOrdenInput) {
   const mesa = await repo.getOrCreateMesaPorNumero(input.mesaNumero, input.piso);
-  if (mesa.administrativa && !(await tienePermiso(rolId, "migao.mesas.usar_administrativa"))) {
+  if (mesa.administrativa && !(await tienePermiso(rolIds, "migao.mesas.usar_administrativa"))) {
     throw Errors.forbidden("Esta mesa es exclusiva de Root/Super Root");
   }
   const client = await pool.connect();
@@ -613,7 +613,7 @@ export async function editarItem(itemId: string, input: EditarItemInput, usuario
  *  cambiaron de mesa). Igual que al crear la orden, la mesa se resuelve/crea
  *  por número — no hace falta que ya exista. Misma restricción de mesa
  *  `administrativa` que `crearOrden` — ver ahí. */
-export async function cambiarMesaOrden(ordenId: string, rolId: number, input: CambiarMesaInput) {
+export async function cambiarMesaOrden(ordenId: string, rolIds: number[], input: CambiarMesaInput) {
   const orden = await repo.getOrdenById(ordenId);
   if (!orden) throw Errors.notFound("Orden no encontrada");
   if (orden.estado === "cerrada" || orden.estado === "cancelada") {
@@ -631,7 +631,7 @@ export async function cambiarMesaOrden(ordenId: string, rolId: number, input: Ca
   if (mesa.es_taller) {
     throw Errors.conflict("No se puede mover esta cuenta a la mesa de un taller");
   }
-  if (mesa.administrativa && !(await tienePermiso(rolId, "migao.mesas.usar_administrativa"))) {
+  if (mesa.administrativa && !(await tienePermiso(rolIds, "migao.mesas.usar_administrativa"))) {
     throw Errors.forbidden("Esta mesa es exclusiva de Root/Super Root");
   }
   return repo.actualizarMesaOrden(ordenId, mesa.id, input.nombre);
@@ -954,7 +954,7 @@ async function rechazarSiMesaDeTaller(mesaId: number | null, executor: Pool | Po
  * Venta, pago, ingreso en Caja General y cierre de la orden ocurren en una sola
  * transacción: si algo falla (ej. no hay turno de caja abierto), todo se revierte.
  */
-export async function cerrarOrden(ordenId: string, input: CerrarOrdenInput, usuarioId: string, rolId: number) {
+export async function cerrarOrden(ordenId: string, input: CerrarOrdenInput, usuarioId: string, rolIds: number[]) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -995,7 +995,7 @@ export async function cerrarOrden(ordenId: string, input: CerrarOrdenInput, usua
     const descuentoMonto = totalBruto - total;
 
     if (!input.dividir && input.metodoPago === "administrativo") {
-      if (!(await tienePermiso(rolId, "migao.ordenes.pago_administrativo"))) {
+      if (!(await tienePermiso(rolIds, "migao.ordenes.pago_administrativo"))) {
         throw Errors.forbidden("No tiene permiso para cerrar una cuenta como pago administrativo");
       }
     }
@@ -1904,9 +1904,9 @@ export async function cerrarCobroAdministrativo(
   ordenId: string,
   input: CerrarCobroAdministrativoInput,
   usuarioId: string,
-  rolId: number,
+  rolIds: number[],
 ) {
-  if (!(await tienePermiso(rolId, "migao.ordenes.pago_administrativo"))) {
+  if (!(await tienePermiso(rolIds, "migao.ordenes.pago_administrativo"))) {
     throw Errors.forbidden("No tiene permiso para cerrar una cuenta como pago administrativo");
   }
 

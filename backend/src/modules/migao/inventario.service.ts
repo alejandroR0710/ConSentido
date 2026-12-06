@@ -47,9 +47,9 @@ export async function editarProducto(id: string, input: EditarInventarioProducto
  * se salta esa protección: borra también los movimientos y recetas asociadas
  * antes de borrar el producto. Es permanente e irreversible.
  */
-export async function eliminarProducto(id: string, rolId: number, forzar = false) {
+export async function eliminarProducto(id: string, rolIds: number[], forzar = false) {
   if (forzar) {
-    if (!(await tienePermiso(rolId, "migao.inventario.eliminar_forzado"))) {
+    if (!(await tienePermiso(rolIds, "migao.inventario.eliminar_forzado"))) {
       throw Errors.forbidden("No tienes permiso para forzar la eliminación de este producto");
     }
     const borrado = await repo.eliminarProductoForzado(id);
@@ -81,12 +81,16 @@ export async function eliminarProducto(id: string, rolId: number, forzar = false
  * entrada a la base — da igual si se registra acá o desde el módulo de
  * Amasijos, es el mismo código (ver amasijos.service.ts::prepararBaseSiAplica).
  */
-export async function registrarMovimiento(input: RegistrarMovimientoInventarioInput, usuarioId: string, rolId: number) {
+export async function registrarMovimiento(
+  input: RegistrarMovimientoInventarioInput,
+  usuarioId: string,
+  rolIds: number[],
+) {
   // "Entrada" (llegó mercancía) sigue siendo del día a día de Cocina, ya
   // cubierto por migao.inventario.administrar (permiso del propio endpoint) —
   // "ajuste" (corregir un conteo a mano) es más delicado y queda exclusivo
   // de Root/Super Root.
-  if (input.tipo === "ajuste" && !(await tienePermiso(rolId, "migao.inventario.editar_producto"))) {
+  if (input.tipo === "ajuste" && !(await tienePermiso(rolIds, "migao.inventario.editar_producto"))) {
     throw Errors.forbidden("No tienes permiso para hacer un ajuste de inventario");
   }
 

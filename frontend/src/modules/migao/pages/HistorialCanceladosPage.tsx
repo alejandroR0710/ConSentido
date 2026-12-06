@@ -78,7 +78,7 @@ function agruparPorDia(historial: HistorialCanceladoEntrada[]): GrupoDiaCancelad
  *  completo de qué se había pedido. Exclusivo de Root/Super Root. */
 export function HistorialCanceladosPage() {
   const { usuario } = useAuth();
-  const puedeVer = tieneAccesoTotal(usuario?.rol);
+  const puedeVer = tieneAccesoTotal(usuario?.roles);
 
   const [historial, setHistorial] = useState<HistorialCanceladoEntrada[]>([]);
   const [error, setError] = useState<string | null>(null);

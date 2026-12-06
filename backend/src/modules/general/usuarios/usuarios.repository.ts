@@ -1,42 +1,62 @@
 import { pool } from "../../../shared/db/pool";
 
+export interface Rol {
+  id: number;
+  nombre: string;
+}
+
 export interface UsuarioListado {
   id: string;
   nombre: string;
   email: string | null;
   numero_documento: string | null;
-  rol_id: number;
-  rol_nombre: string;
+  roles: Rol[];
   activo: boolean;
   deleted_at: string | null;
   ultimo_login: string | null;
   created_at: string;
 }
 
-export interface Rol {
-  id: number;
-  nombre: string;
+/** Roles de varios usuarios en un solo viaje a la DB (evita N+1 al listar). */
+async function obtenerRolesPorUsuarios(usuarioIds: string[]): Promise<Map<string, Rol[]>> {
+  const mapa = new Map<string, Rol[]>();
+  if (usuarioIds.length === 0) return mapa;
+  const result = await pool.query(
+    `SELECT ur.usuario_id, r.id, r.nombre
+       FROM usuarios_roles ur
+       JOIN roles r ON r.id = ur.rol_id
+      WHERE ur.usuario_id = ANY($1)
+      ORDER BY r.id ASC`,
+    [usuarioIds],
+  );
+  for (const row of result.rows) {
+    const lista = mapa.get(row.usuario_id) ?? [];
+    lista.push({ id: row.id, nombre: row.nombre });
+    mapa.set(row.usuario_id, lista);
+  }
+  return mapa;
 }
 
 export async function listUsuarios(): Promise<UsuarioListado[]> {
   const result = await pool.query(
-    `SELECT u.id, u.nombre, u.email, u.numero_documento, u.rol_id, r.nombre AS rol_nombre, u.activo, u.deleted_at, u.ultimo_login, u.created_at
+    `SELECT u.id, u.nombre, u.email, u.numero_documento, u.activo, u.deleted_at, u.ultimo_login, u.created_at
        FROM usuarios u
-       JOIN roles r ON r.id = u.rol_id
       ORDER BY (u.deleted_at IS NOT NULL) ASC, u.nombre ASC`,
   );
-  return result.rows;
+  const rolesPorUsuario = await obtenerRolesPorUsuarios(result.rows.map((u) => u.id));
+  return result.rows.map((u) => ({ ...u, roles: rolesPorUsuario.get(u.id) ?? [] }));
 }
 
 export async function getUsuarioById(id: string): Promise<UsuarioListado | null> {
   const result = await pool.query(
-    `SELECT u.id, u.nombre, u.email, u.numero_documento, u.rol_id, r.nombre AS rol_nombre, u.activo, u.deleted_at, u.ultimo_login, u.created_at
+    `SELECT u.id, u.nombre, u.email, u.numero_documento, u.activo, u.deleted_at, u.ultimo_login, u.created_at
        FROM usuarios u
-       JOIN roles r ON r.id = u.rol_id
       WHERE u.id = $1`,
     [id],
   );
-  return result.rowCount ? result.rows[0] : null;
+  if (!result.rowCount) return null;
+  const roles = (await obtenerRolesPorUsuarios([id])).get(id) ?? [];
+  return { ...result.rows[0], roles };
 }
 
 export async function getRolById(id: number): Promise<Rol | null> {
@@ -44,26 +64,63 @@ export async function getRolById(id: number): Promise<Rol | null> {
   return result.rowCount ? result.rows[0] : null;
 }
 
+export async function getRolesByIds(ids: number[]): Promise<Rol[]> {
+  const result = await pool.query(`SELECT id, nombre FROM roles WHERE id = ANY($1)`, [ids]);
+  return result.rows;
+}
+
 export async function listRoles(): Promise<Rol[]> {
   const result = await pool.query(`SELECT id, nombre FROM roles ORDER BY id ASC`);
   return result.rows;
 }
 
+/** Usuarios activos (ni inactivos ni borrados) que tienen `rolId` entre sus
+ *  roles — para expandir una plantilla de rol a las personas afectadas
+ *  (ver tareas.service.ts). */
+export async function listUsuariosActivosConRol(rolId: number): Promise<{ id: string; nombre: string }[]> {
+  const result = await pool.query(
+    `SELECT u.id, u.nombre
+       FROM usuarios u
+       JOIN usuarios_roles ur ON ur.usuario_id = u.id
+      WHERE ur.rol_id = $1 AND u.activo = true AND u.deleted_at IS NULL
+      ORDER BY u.nombre ASC`,
+    [rolId],
+  );
+  return result.rows;
+}
+
+/** `rolIds[0]` queda como `usuarios.rol_id` (compatibilidad), pero el
+ *  conjunto completo (sin duplicados) se guarda en `usuarios_roles`, la
+ *  fuente de verdad real para permisos/módulos/navegación. */
 export async function crearUsuario(params: {
   nombre: string;
   email: string | null;
   numeroDocumento: string | null;
   passwordHash: string;
-  rolId: number;
+  rolIds: number[];
 }): Promise<UsuarioListado> {
-  const result = await pool.query(
-    `INSERT INTO usuarios (nombre, email, numero_documento, password_hash, rol_id)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, nombre, email, numero_documento, rol_id, activo, deleted_at, ultimo_login, created_at`,
-    [params.nombre, params.email, params.numeroDocumento, params.passwordHash, params.rolId],
-  );
-  const rol = await getRolById(params.rolId);
-  return { ...result.rows[0], rol_nombre: rol!.nombre };
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query(
+      `INSERT INTO usuarios (nombre, email, numero_documento, password_hash, rol_id)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, nombre, email, numero_documento, activo, deleted_at, ultimo_login, created_at`,
+      [params.nombre, params.email, params.numeroDocumento, params.passwordHash, params.rolIds[0]],
+    );
+    const usuarioId = result.rows[0].id;
+    for (const rolId of new Set(params.rolIds)) {
+      await client.query(`INSERT INTO usuarios_roles (usuario_id, rol_id) VALUES ($1, $2)`, [usuarioId, rolId]);
+    }
+    await client.query("COMMIT");
+    const roles = await getRolesByIds(params.rolIds);
+    return { ...result.rows[0], roles };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /**
@@ -77,7 +134,7 @@ export async function actualizarUsuario(
   params: {
     nombre?: string;
     passwordHash?: string;
-    rolId?: number;
+    rolIds?: number[];
     activo?: boolean;
     identificador?: { tipo: "email" | "documento"; valor: string };
   },
@@ -92,7 +149,7 @@ export async function actualizarUsuario(
 
   if (params.nombre !== undefined) agregar("nombre", params.nombre);
   if (params.passwordHash !== undefined) agregar("password_hash", params.passwordHash);
-  if (params.rolId !== undefined) agregar("rol_id", params.rolId);
+  if (params.rolIds !== undefined) agregar("rol_id", params.rolIds[0]);
   if (params.activo !== undefined) {
     agregar("activo", params.activo);
     // Reactivar una cuenta marcada como eliminada (deleted_at) la saca de
@@ -106,8 +163,34 @@ export async function actualizarUsuario(
 
   if (sets.length === 0) return getUsuarioById(id);
 
-  const result = await pool.query(`UPDATE usuarios SET ${sets.join(", ")} WHERE id = $1 RETURNING id`, values);
-  if (!result.rowCount) return null;
+  // Sin cambio de roles: un solo UPDATE, como antes.
+  if (params.rolIds === undefined) {
+    const result = await pool.query(`UPDATE usuarios SET ${sets.join(", ")} WHERE id = $1 RETURNING id`, values);
+    if (!result.rowCount) return null;
+    return getUsuarioById(id);
+  }
+
+  // Con cambio de roles: reemplaza TODO el conjunto en usuarios_roles dentro
+  // de la misma transacción que el UPDATE de usuarios.rol_id.
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query(`UPDATE usuarios SET ${sets.join(", ")} WHERE id = $1 RETURNING id`, values);
+    if (!result.rowCount) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    await client.query(`DELETE FROM usuarios_roles WHERE usuario_id = $1`, [id]);
+    for (const rolId of new Set(params.rolIds)) {
+      await client.query(`INSERT INTO usuarios_roles (usuario_id, rol_id) VALUES ($1, $2)`, [id, rolId]);
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
   return getUsuarioById(id);
 }
 

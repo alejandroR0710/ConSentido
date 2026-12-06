@@ -2,7 +2,7 @@ import jwt, { SignOptions } from "jsonwebtoken";
 
 export interface AccessTokenPayload {
   usuarioId: string;
-  rolId: number;
+  rolIds: number[]; // todos los roles asignados — los permisos/módulos son la unión de todos
   modulos: string[]; // slugs de módulos permitidos
 }
 

@@ -96,8 +96,8 @@ export function MigaoHistorialPage() {
   // Reiniciar historial de órdenes es exclusivo de Super Root; corregir el
   // método de pago de una cuenta ya cobrada es una capacidad más general que
   // "Root" también tiene.
-  const esSuperRoot = usuario?.rol === "Super Root";
-  const puedeEditarPagos = tieneAccesoTotal(usuario?.rol);
+  const esSuperRoot = usuario?.roles.includes("Super Root") ?? false;
+  const puedeEditarPagos = tieneAccesoTotal(usuario?.roles);
 
   const [historial, setHistorial] = useState<HistorialOrdenEntrada[]>([]);
   const [resumenDiario, setResumenDiario] = useState<ResumenDiarioIngreso[]>([]);

@@ -183,7 +183,7 @@ export function DetallePedidoPage() {
   // Caja General (el backend lo exige igual, esto solo evita ofrecer un
   // botón que Cajero/Administrador no podrían usar).
   const puedeCancelar =
-    pedido.estado === "pendiente" || pedido.estado === "alistado" || (pedido.estado === "enviado" && tieneAccesoTotal(usuario?.rol));
+    pedido.estado === "pendiente" || pedido.estado === "alistado" || (pedido.estado === "enviado" && tieneAccesoTotal(usuario?.roles));
   const faltaDatosEnvio =
     !metodoEnvioInput ||
     (metodoEnvioInput === "transportadora" && (!transportadoraInput.trim() || !numeroGuiaInput.trim())) ||

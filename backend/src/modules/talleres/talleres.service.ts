@@ -572,11 +572,11 @@ function validarMesaUsable(row: ReservaTallerDetalleRow): void {
  * existe (se creó junto con la reserva, ver crearReserva) — crearOrden la
  * resuelve por número/piso y solo le cuelga la orden encima.
  */
-export async function abrirMesa(reservaId: string, input: AbrirMesaInput, usuarioId: string, rolId: number) {
+export async function abrirMesa(reservaId: string, input: AbrirMesaInput, usuarioId: string, rolIds: number[]) {
   const row = await repo.getReservaById(reservaId);
   if (!row) throw Errors.notFound("Reserva de taller no encontrada");
   validarMesaUsable(row);
-  return migaoService.crearOrden(usuarioId, rolId, {
+  return migaoService.crearOrden(usuarioId, rolIds, {
     mesaNumero: row.mesa_numero,
     piso: row.mesa_piso,
     numeroPersonas: row.cantidad_personas,

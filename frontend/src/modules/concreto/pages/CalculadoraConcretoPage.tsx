@@ -71,7 +71,7 @@ function Campo({
  */
 export function CalculadoraConcretoPage() {
   const { usuario } = useAuth();
-  const puedeVer = tieneAccesoTotal(usuario?.rol);
+  const puedeVer = tieneAccesoTotal(usuario?.roles);
 
   const [pesoFinal, setPesoFinal] = useState(0);
 

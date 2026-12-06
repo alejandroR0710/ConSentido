@@ -25,7 +25,7 @@ export function IndicadorTurnoCaja() {
   const [error, setError] = useState<string | null>(null);
   const [ordenesAbiertas, setOrdenesAbiertas] = useState<OrdenResumen[] | null>(null);
 
-  const puedeVer = usuario?.rol === "Cajero" || tieneAccesoTotal(usuario?.rol);
+  const puedeVer = (usuario?.roles.includes("Cajero") ?? false) || tieneAccesoTotal(usuario?.roles);
 
   useEffect(() => {
     if (!puedeVer) return;

@@ -141,7 +141,7 @@ function agruparEntregasPorDia(filas: EntregaPropina[][]): GrupoDiaEntregas[] {
  *  Exclusivo de Root/Super Root. */
 export function HistorialPropinasPage() {
   const { usuario } = useAuth();
-  const puedeVer = tieneAccesoTotal(usuario?.rol);
+  const puedeVer = tieneAccesoTotal(usuario?.roles);
 
   const [historial, setHistorial] = useState<PropinaEntrada[]>([]);
   const [entregasPropinas, setEntregasPropinas] = useState<EntregaPropina[]>([]);

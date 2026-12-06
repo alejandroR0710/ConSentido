@@ -6,7 +6,7 @@ import { deltaEcommerce, getProductoParaVenta, reponerStock } from "../con_senti
 import { descontarParaVenta, motivoVenta } from "../con_sentido/stock-venta";
 import { encolarDeltaStock, programarEnvio } from "../integracion_ecommerce/salida";
 import { exigirReferenciaBanco } from "../../shared/utils/pago-mixto";
-import { getRolById } from "../general/usuarios/usuarios.repository";
+import { getRolesByIds } from "../general/usuarios/usuarios.repository";
 import * as notificacionesService from "../general/notificaciones/notificaciones.service";
 import * as repo from "./pedidos.repository";
 import {
@@ -395,7 +395,12 @@ export async function editarPedido(id: string, input: EditarPedidoInput, usuario
  * apaga según el estado destino (ver TIMESTAMP_POR_ESTADO y la lista de
  * estados "en alarma" en pedidos.repository.ts::listPedidosVencidos).
  */
-export async function cambiarEstadoPedido(id: string, input: CambiarEstadoPedidoInput, usuarioId: string, rolId: number) {
+export async function cambiarEstadoPedido(
+  id: string,
+  input: CambiarEstadoPedidoInput,
+  usuarioId: string,
+  rolIds: number[],
+) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -412,8 +417,8 @@ export async function cambiarEstadoPedido(id: string, input: CambiarEstadoPedido
     // más abajo) — exclusivo de Root/Super Root, igual que anular una venta
     // en Caja General.
     if (input.estado === "cancelado" && pedido.estado === "enviado") {
-      const rol = await getRolById(rolId);
-      if (!rol || !ROLES_CANCELAR_ENVIADO.has(rol.nombre)) {
+      const roles = await getRolesByIds(rolIds);
+      if (!roles.some((r) => ROLES_CANCELAR_ENVIADO.has(r.nombre))) {
         throw Errors.forbidden("Solo Root o Super Root puede cancelar un pedido que ya fue enviado");
       }
     }

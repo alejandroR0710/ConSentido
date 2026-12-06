@@ -155,7 +155,7 @@ export async function crearOrdenController(req: Request, res: Response) {
   if (!mesa.activo) {
     throw Errors.conflict("Esta mesa está desactivada");
   }
-  const orden = await service.crearOrden(req.auth!.usuarioId, req.auth!.rolId, data);
+  const orden = await service.crearOrden(req.auth!.usuarioId, req.auth!.rolIds, data);
   return created(res, orden);
 }
 
@@ -184,7 +184,7 @@ export async function editarItemController(req: Request, res: Response) {
 
 export async function cambiarMesaController(req: Request, res: Response) {
   const data = cambiarMesaSchema.parse(req.body);
-  const orden = await service.cambiarMesaOrden(req.params.id, req.auth!.rolId, data);
+  const orden = await service.cambiarMesaOrden(req.params.id, req.auth!.rolIds, data);
   return ok(res, orden);
 }
 
@@ -235,7 +235,7 @@ export async function obtenerDetalleOrdenController(req: Request, res: Response)
 
 export async function cerrarOrdenController(req: Request, res: Response) {
   const data = cerrarOrdenSchema.parse(req.body);
-  const resultado = await service.cerrarOrden(req.params.id, data, req.auth!.usuarioId, req.auth!.rolId);
+  const resultado = await service.cerrarOrden(req.params.id, data, req.auth!.usuarioId, req.auth!.rolIds);
   return ok(res, resultado);
 }
 
@@ -258,7 +258,7 @@ export async function obtenerCuentaController(req: Request, res: Response) {
 
 export async function cerrarCobroAdministrativoController(req: Request, res: Response) {
   const data = cerrarCobroAdministrativoSchema.parse(req.body);
-  const cuenta = await service.cerrarCobroAdministrativo(req.params.id, data, req.auth!.usuarioId, req.auth!.rolId);
+  const cuenta = await service.cerrarCobroAdministrativo(req.params.id, data, req.auth!.usuarioId, req.auth!.rolIds);
   return ok(res, cuenta);
 }
 

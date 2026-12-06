@@ -24,7 +24,7 @@ const SECCIONES: { id: Seccion; label: string; icon: string }[] = [
 
 export function DashboardPage() {
   const { usuario } = useAuth();
-  const esSuperRoot = usuario?.rol === "Super Root";
+  const esSuperRoot = usuario?.roles.includes("Super Root") ?? false;
   const [modalAbierto, setModalAbierto] = useState(false);
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [seccionActual, setSeccionActual] = useState<Seccion>("general");

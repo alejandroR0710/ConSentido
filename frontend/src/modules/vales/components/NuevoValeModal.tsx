@@ -64,7 +64,7 @@ export function NuevoValeModal({ onCerrar, onCreado }: NuevoValeModalProps) {
   // rechaza (ver vales.service.ts::usuarioActivo), esto es solo para que
   // ni siquiera aparezca en la lista.
   const usuariosActivos = usuarios.filter((u) => u.activo && !u.deleted_at);
-  const duenosDisponibles = usuariosActivos.filter((u) => ROLES_DUENO.has(u.rol_nombre));
+  const duenosDisponibles = usuariosActivos.filter((u) => u.roles.some((r) => ROLES_DUENO.has(r.nombre)));
   const mixtoInvalido = pago.metodoPago === "mixto" && pago.montoEfectivo + pago.montoBanco <= 0;
   // Sin préstamo (deuda pura, ej. un daño): no hay fuente ni método de pago
   // que validar, solo el monto que debe. Con préstamo (pago normal, o deuda

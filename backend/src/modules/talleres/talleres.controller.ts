@@ -63,7 +63,7 @@ export async function eliminarParticipanteController(req: Request, res: Response
 // pasar por las rutas públicas de Migao ni sus permisos.
 export async function abrirMesaController(req: Request, res: Response) {
   const data = abrirMesaSchema.parse(req.body);
-  const orden = await service.abrirMesa(req.params.id, data, req.auth!.usuarioId, req.auth!.rolId);
+  const orden = await service.abrirMesa(req.params.id, data, req.auth!.usuarioId, req.auth!.rolIds);
   return created(res, orden);
 }
 

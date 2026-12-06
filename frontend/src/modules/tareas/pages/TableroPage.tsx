@@ -40,7 +40,7 @@ export function TableroPage() {
   // El backend ya deja a Root/Super Root cerrar cualquier tarea sin estar
   // unidos (tareas.gestionar, ver tareas.service.ts::cerrarTareaScrum) —
   // esto es lo que le da a esa capacidad una forma de usarse desde la pantalla.
-  const puedeGestionar = tieneAccesoTotal(usuario?.rol);
+  const puedeGestionar = tieneAccesoTotal(usuario?.roles);
   const [fecha, setFecha] = useState(fechaISOHoy());
   const [tareas, setTareas] = useState<TareaScrumConParticipantes[]>([]);
   const [loading, setLoading] = useState(true);

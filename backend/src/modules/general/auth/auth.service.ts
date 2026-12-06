@@ -19,12 +19,13 @@ export async function login(identificador: string, password: string) {
     throw Errors.unauthorized("Credenciales inválidas");
   }
 
-  const modulos = await findModulosPermitidos(usuario.id, usuario.rolId);
+  const rolIds = usuario.roles.map((r) => r.id);
+  const modulos = await findModulosPermitidos(usuario.id, rolIds);
   await updateUltimoLogin(usuario.id);
 
   const loginAt = Date.now();
   return {
-    accessToken: signAccessToken({ usuarioId: usuario.id, rolId: usuario.rolId, modulos }),
+    accessToken: signAccessToken({ usuarioId: usuario.id, rolIds, modulos }),
     refreshToken: signRefreshToken(usuario.id, loginAt),
     sessionExpiresAt: loginAt + SESSION_TTL_MS,
     usuario: {
@@ -32,8 +33,7 @@ export async function login(identificador: string, password: string) {
       nombre: usuario.nombre,
       email: usuario.email,
       numeroDocumento: usuario.numeroDocumento,
-      rolId: usuario.rolId,
-      rol: usuario.rolNombre,
+      roles: usuario.roles.map((r) => r.nombre),
       modulos,
     },
   };
@@ -44,14 +44,13 @@ export async function me(usuarioId: string) {
   if (!usuario || !usuario.activo) {
     throw Errors.unauthorized("Usuario inválido");
   }
-  const modulos = await findModulosPermitidos(usuario.id, usuario.rolId);
+  const modulos = await findModulosPermitidos(usuario.id, usuario.roles.map((r) => r.id));
   return {
     id: usuario.id,
     nombre: usuario.nombre,
     email: usuario.email,
     numeroDocumento: usuario.numeroDocumento,
-    rolId: usuario.rolId,
-    rol: usuario.rolNombre,
+    roles: usuario.roles.map((r) => r.nombre),
     modulos,
   };
 }
@@ -82,11 +81,12 @@ export async function refresh(refreshToken: string) {
     throw Errors.unauthorized("Usuario inválido");
   }
 
-  const modulos = await findModulosPermitidos(usuario.id, usuario.rolId);
+  const rolIds = usuario.roles.map((r) => r.id);
+  const modulos = await findModulosPermitidos(usuario.id, rolIds);
   const loginAt = Date.now();
 
   return {
-    accessToken: signAccessToken({ usuarioId: usuario.id, rolId: usuario.rolId, modulos }),
+    accessToken: signAccessToken({ usuarioId: usuario.id, rolIds, modulos }),
     refreshToken: signRefreshToken(usuario.id, loginAt),
     sessionExpiresAt: loginAt + SESSION_TTL_MS,
   };

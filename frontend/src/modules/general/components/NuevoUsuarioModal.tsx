@@ -25,22 +25,26 @@ const ROLES_PROTEGIDOS = new Set(["Root", "Super Root"]);
  *  lista (el backend igual lo bloquea si se intenta forzar por API). */
 export function NuevoUsuarioModal({ roles, onCerrar, onCreado }: NuevoUsuarioModalProps) {
   const { usuario } = useAuth();
-  const esSuperRoot = usuario?.rol === "Super Root";
+  const esSuperRoot = usuario?.roles.includes("Super Root") ?? false;
   const rolesDisponibles = esSuperRoot ? roles : roles.filter((r) => !ROLES_PROTEGIDOS.has(r.nombre));
 
   const [nombre, setNombre] = useState("");
   const [tipoIdentificador, setTipoIdentificador] = useState<TipoIdentificador>("email");
   const [identificador, setIdentificador] = useState("");
   const [password, setPassword] = useState("");
-  const [rolId, setRolId] = useState<number | "">("");
+  const [rolIds, setRolIds] = useState<number[]>([]);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function alternarRol(id: number) {
+    setRolIds((actual) => (actual.includes(id) ? actual.filter((r) => r !== id) : [...actual, id]));
+  }
 
   const identificadorValido =
     tipoIdentificador === "email" ? /\S+@\S+\.\S+/.test(identificador.trim()) : identificador.trim().length >= 3;
   const nombreValido = nombre.trim().length >= 2;
   const passwordValida = password.length >= 6;
-  const rolValido = rolId !== "";
+  const rolValido = rolIds.length > 0;
   const puedeGuardar = nombreValido && identificadorValido && passwordValida && rolValido;
 
   const faltantes = [
@@ -48,7 +52,7 @@ export function NuevoUsuarioModal({ roles, onCerrar, onCreado }: NuevoUsuarioMod
     !identificadorValido &&
       (tipoIdentificador === "email" ? "un correo válido" : "un documento (mínimo 3 caracteres)"),
     !passwordValida && "una contraseña de mínimo 6 caracteres",
-    !rolValido && (rolesDisponibles.length === 0 ? "un rol (no hay roles disponibles para asignar)" : "un rol"),
+    !rolValido && (rolesDisponibles.length === 0 ? "un rol (no hay roles disponibles para asignar)" : "al menos un rol"),
   ].filter((f): f is string => Boolean(f));
 
   async function crear() {
@@ -61,7 +65,7 @@ export function NuevoUsuarioModal({ roles, onCerrar, onCreado }: NuevoUsuarioMod
         tipoIdentificador,
         identificador: identificador.trim(),
         password,
-        rolId: Number(rolId),
+        rolIds,
       });
       await onCreado();
       onCerrar();
@@ -109,27 +113,23 @@ export function NuevoUsuarioModal({ roles, onCerrar, onCreado }: NuevoUsuarioMod
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder="Mínimo 8 caracteres"
+          placeholder="Mínimo 6 caracteres"
           className={campoClase}
         />
       </div>
 
       <div className={seccionClase}>
         <p className={tituloSeccionClase}>
-          <span aria-hidden>🔑</span> Rol
+          <span aria-hidden>🔑</span> Roles
         </p>
-        <select
-          value={rolId}
-          onChange={(e) => setRolId(e.target.value ? Number(e.target.value) : "")}
-          className={campoClase}
-        >
-          <option value="">Selecciona un rol...</option>
+        <div className="flex flex-col gap-1.5">
           {rolesDisponibles.map((r) => (
-            <option key={r.id} value={r.id}>
+            <label key={r.id} className="flex items-center gap-2 text-sm text-brand-ink dark:text-brand-vanilla">
+              <input type="checkbox" checked={rolIds.includes(r.id)} onChange={() => alternarRol(r.id)} />
               {r.nombre}
-            </option>
+            </label>
           ))}
-        </select>
+        </div>
         {!esSuperRoot && (
           <p className="mt-2 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
             Solo Super Root puede crear cuentas Root o Super Root.

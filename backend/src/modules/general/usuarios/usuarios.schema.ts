@@ -12,7 +12,7 @@ export const crearUsuarioSchema = z
   .object({
     nombre: z.string().trim().min(2).max(120),
     password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres"),
-    rolId: z.number().int().positive(),
+    rolIds: z.array(z.number().int().positive()).min(1, "Selecciona al menos un rol"),
     tipoIdentificador: z.enum(["email", "documento"]),
     identificador: z.string().trim().min(1).max(160),
   })
@@ -34,7 +34,7 @@ export const editarUsuarioSchema = z
   .object({
     nombre: z.string().trim().min(2).max(120).optional(),
     password: z.string().min(6, "La contraseña debe tener al menos 6 caracteres").optional(),
-    rolId: z.number().int().positive().optional(),
+    rolIds: z.array(z.number().int().positive()).min(1, "Selecciona al menos un rol").optional(),
     activo: z.boolean().optional(),
     tipoIdentificador: z.enum(["email", "documento"]).optional(),
     identificador: z.string().trim().min(1).max(160).optional(),

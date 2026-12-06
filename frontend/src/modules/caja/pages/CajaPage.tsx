@@ -48,11 +48,11 @@ export function CajaPage() {
   const { usuario } = useAuth();
   // Reiniciar Caja es exclusivo de Super Root; corregir el método de pago de un
   // movimiento es una capacidad más general que "Root" también tiene.
-  const esSuperRoot = usuario?.rol === "Super Root";
-  const puedeEditarPagos = tieneAccesoTotal(usuario?.rol);
+  const esSuperRoot = usuario?.roles.includes("Super Root") ?? false;
+  const puedeEditarPagos = tieneAccesoTotal(usuario?.roles);
   // "Bolsillo" (plata personal/del dueño): mismo acceso que Egreso acumulado,
   // nunca para Cajero (ver permiso general.caja.registrar_bolsillo).
-  const puedeRegistrarBolsillo = tieneAccesoTotal(usuario?.rol);
+  const puedeRegistrarBolsillo = tieneAccesoTotal(usuario?.roles);
   // La restricción es puntual para el rol Cajero (no "todo lo que no sea
   // acceso total" — hoy da lo mismo porque es el único otro rol con acceso a
   // esta pantalla, pero se deja explícito para no arrastrar un rol nuevo que
@@ -60,9 +60,9 @@ export function CajaPage() {
   // (efectivo/banco/total general/propinas) mientras el turno sigue abierto
   // — el cuadre completo solo aparece al cerrar caja (CerrarTurnoModal), que
   // ahí sí ofrece imprimirlo. Cualquier otro rol sigue viendo todo en vivo.
-  const puedeVerSumatorias = usuario?.rol !== "Cajero";
+  const puedeVerSumatorias = !(usuario?.roles.includes("Cajero") ?? false);
   // Root/Super Root: las sumatorias quedan contraídas y se ven 40 s con clave.
-  const sumatorias = useSumatoriasBloqueadas(tieneAccesoTotal(usuario?.rol));
+  const sumatorias = useSumatoriasBloqueadas(tieneAccesoTotal(usuario?.roles));
 
   const [resumen, setResumen] = useState<ResumenTurno | null>(null);
   const [sinTurno, setSinTurno] = useState(false);

@@ -30,7 +30,7 @@ export function HistorialEgresosAcumuladoPage() {
   }, []);
 
   // Misma vista exclusiva de Root/Super Root que CajaHistorialPage.
-  if (!tieneAccesoTotal(usuario?.rol)) {
+  if (!tieneAccesoTotal(usuario?.roles)) {
     return <Navigate to="/caja/historial" replace />;
   }
 

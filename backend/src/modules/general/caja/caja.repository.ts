@@ -1231,7 +1231,8 @@ export async function listCajeros() {
   const result = await pool.query(
     `SELECT u.id, u.nombre
        FROM usuarios u
-       JOIN roles r ON r.id = u.rol_id
+       JOIN usuarios_roles ur ON ur.usuario_id = u.id
+       JOIN roles r ON r.id = ur.rol_id
       WHERE r.nombre = 'Cajero' AND u.activo = true AND u.deleted_at IS NULL
       ORDER BY u.nombre ASC`,
   );

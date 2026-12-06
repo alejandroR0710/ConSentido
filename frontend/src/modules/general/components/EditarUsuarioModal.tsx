@@ -23,12 +23,12 @@ const ROLES_PROTEGIDOS = new Set(["Root", "Super Root"]);
 
 export function EditarUsuarioModal({ usuario: objetivo, roles, onCerrar, onGuardado }: EditarUsuarioModalProps) {
   const { usuario: actor } = useAuth();
-  const esSuperRoot = actor?.rol === "Super Root";
+  const esSuperRoot = actor?.roles.includes("Super Root") ?? false;
   const esUnoMismo = objetivo.id === actor?.id;
   // Root no puede ni ver el formulario de edición de otro Root/Super Root — el
   // backend lo bloquearía igual, pero mostrarle campos editables que van a
   // fallar con un 403 es peor experiencia que directamente no ofrecerlos.
-  const esProtegido = !esSuperRoot && ROLES_PROTEGIDOS.has(objetivo.rol_nombre);
+  const esProtegido = !esSuperRoot && objetivo.roles.some((r) => ROLES_PROTEGIDOS.has(r.nombre));
   const rolesDisponibles = esSuperRoot ? roles : roles.filter((r) => !ROLES_PROTEGIDOS.has(r.nombre));
 
   const [nombre, setNombre] = useState(objetivo.nombre);
@@ -37,16 +37,23 @@ export function EditarUsuarioModal({ usuario: objetivo, roles, onCerrar, onGuard
   );
   const [identificador, setIdentificador] = useState(objetivo.email ?? objetivo.numero_documento ?? "");
   const [password, setPassword] = useState("");
-  const [rolId, setRolId] = useState(objetivo.rol_id);
+  const rolIdsOriginal = objetivo.roles.map((r) => r.id);
+  const [rolIds, setRolIds] = useState<number[]>(rolIdsOriginal);
   const [guardando, setGuardando] = useState(false);
   const [cambiandoEstado, setCambiandoEstado] = useState(false);
   const [eliminando, setEliminando] = useState(false);
   const [confirmandoEliminar, setConfirmandoEliminar] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  function alternarRol(id: number) {
+    setRolIds((actual) => (actual.includes(id) ? actual.filter((r) => r !== id) : [...actual, id]));
+  }
+
   const identificadorValido =
     tipoIdentificador === "email" ? /\S+@\S+\.\S+/.test(identificador.trim()) : identificador.trim().length >= 3;
-  const puedeGuardar = nombre.trim().length >= 2 && identificadorValido;
+  const rolesCambiaron =
+    rolIds.length !== rolIdsOriginal.length || rolIds.some((id) => !rolIdsOriginal.includes(id));
+  const puedeGuardar = nombre.trim().length >= 2 && identificadorValido && rolIds.length > 0;
   const bloqueado = guardando || cambiandoEstado || eliminando;
 
   async function guardar() {
@@ -58,7 +65,7 @@ export function EditarUsuarioModal({ usuario: objetivo, roles, onCerrar, onGuard
         nombre: nombre.trim(),
         tipoIdentificador,
         identificador: identificador.trim(),
-        rolId: rolId !== objetivo.rol_id ? rolId : undefined,
+        rolIds: rolesCambiaron ? rolIds : undefined,
         password: password.trim() ? password : undefined,
       });
       await onGuardado();
@@ -103,8 +110,9 @@ export function EditarUsuarioModal({ usuario: objetivo, roles, onCerrar, onGuard
     return (
       <Modal titulo="Cuenta protegida" onCerrar={onCerrar} maxWidth="sm:max-w-sm">
         <p className="text-sm text-brand-ink dark:text-brand-vanilla">
-          <span className="font-semibold">"{objetivo.nombre}"</span> es una cuenta {objetivo.rol_nombre}. Solo Super
-          Root puede ver o editar los detalles de esta cuenta.
+          <span className="font-semibold">"{objetivo.nombre}"</span> es una cuenta{" "}
+          {objetivo.roles.map((r) => r.nombre).join(", ")}. Solo Super Root puede ver o editar los detalles de esta
+          cuenta.
         </p>
       </Modal>
     );
@@ -148,15 +156,16 @@ export function EditarUsuarioModal({ usuario: objetivo, roles, onCerrar, onGuard
 
       <div className={seccionClase}>
         <p className={tituloSeccionClase}>
-          <span aria-hidden>🔑</span> Rol
+          <span aria-hidden>🔑</span> Roles
         </p>
-        <select value={rolId} onChange={(e) => setRolId(Number(e.target.value))} className={campoClase}>
+        <div className="flex flex-col gap-1.5">
           {rolesDisponibles.map((r) => (
-            <option key={r.id} value={r.id}>
+            <label key={r.id} className="flex items-center gap-2 text-sm text-brand-ink dark:text-brand-vanilla">
+              <input type="checkbox" checked={rolIds.includes(r.id)} onChange={() => alternarRol(r.id)} />
               {r.nombre}
-            </option>
+            </label>
           ))}
-        </select>
+        </div>
         {!esSuperRoot && (
           <p className="mt-2 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
             Solo Super Root puede asignar el rol Root o Super Root.

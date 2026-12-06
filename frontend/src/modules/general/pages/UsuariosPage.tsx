@@ -20,7 +20,7 @@ function formatFecha(fechaIso: string | null) {
  *  bloqueando esas acciones para no ofrecer un botón que va a fallar. */
 export function UsuariosPage() {
   const { usuario } = useAuth();
-  const esSuperRoot = usuario?.rol === "Super Root";
+  const esSuperRoot = usuario?.roles.includes("Super Root") ?? false;
 
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [roles, setRoles] = useState<Rol[]>([]);
@@ -108,7 +108,8 @@ export function UsuariosPage() {
             </thead>
             <tbody>
               {usuariosFiltrados.map((u) => {
-                const esProtegido = !esSuperRoot && (u.rol_nombre === "Root" || u.rol_nombre === "Super Root");
+                const esProtegido =
+                  !esSuperRoot && u.roles.some((r) => r.nombre === "Root" || r.nombre === "Super Root");
                 const esUnoMismo = u.id === usuario?.id;
                 return (
                   <tr
@@ -126,7 +127,18 @@ export function UsuariosPage() {
                     <td className="px-3 py-2">
                       {u.email ? <>✉️ {u.email}</> : <>🪪 {u.numero_documento}</>}
                     </td>
-                    <td className="px-3 py-2">{u.rol_nombre}</td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-1">
+                        {u.roles.map((r) => (
+                          <span
+                            key={r.id}
+                            className="rounded-full bg-brand-green-50 px-2 py-0.5 text-xs text-brand-green-700 dark:bg-brand-green-700/30 dark:text-brand-vanilla"
+                          >
+                            {r.nombre}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
                     <td className="px-3 py-2 text-xs text-brand-ink/70 dark:text-brand-vanilla/70">
                       {formatFecha(u.ultimo_login)}
                     </td>

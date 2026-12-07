@@ -28,7 +28,9 @@ import { DetallePedidoPage } from "./modules/pedidos/pages/DetallePedidoPage";
 import { PedidosPage } from "./modules/pedidos/pages/PedidosPage";
 import { RotulosPage } from "./modules/pedidos/pages/RotulosPage";
 import { UsuariosPage } from "./modules/general/pages/UsuariosPage";
-import { TableroPage } from "./modules/tareas/pages/TableroPage";
+// Tablero (Scrum) SUSPENDIDO a pedido del cliente (2026-12-06) — ver también
+// la entrada de menú comentada en modules-meta.ts y la ruta más abajo.
+// import { TableroPage } from "./modules/tareas/pages/TableroPage";
 import { TareasPage } from "./modules/tareas/pages/TareasPage";
 import { RecetaDetallePage } from "./modules/recetario/pages/RecetaDetallePage";
 import { RecetarioAdminPage } from "./modules/recetario/pages/RecetarioAdminPage";
@@ -89,7 +91,7 @@ export default function App() {
         <Route path="/recetario/ver/:id" element={<RecetaDetallePage />} />
         <Route path="/menu" element={<MenuPage />} />
         <Route path="/tareas" element={<TareasPage />} />
-        <Route path="/tareas/tablero" element={<TableroPage />} />
+        {/* <Route path="/tareas/tablero" element={<TableroPage />} /> */}
         <Route path="/usuarios" element={<UsuariosPage />} />
       </Route>
 

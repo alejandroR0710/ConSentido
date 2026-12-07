@@ -87,8 +87,11 @@ export const MODULES_META: ModuloMeta[] = [
   // (ya no hay una pantalla "Administrar" aparte, el backend sigue
   // validando el permiso tareas.gestionar en esos endpoints).
   { slug: "tareas", label: "Tareas", path: "/tareas", icon: "✅" },
-  // Tablero compartido tipo Scrum: visible para los 6 roles (sin filtro).
-  { slug: "tareas", label: "Tablero", path: "/tareas/tablero", icon: "🗒️" },
+  // Tablero compartido tipo Scrum — SUSPENDIDO a pedido del cliente
+  // (2026-12-06): "olvidémonos de Tablero, quedémonos solo con Tareas". Se
+  // deja comentado (no borrado) por si se quiere reactivar más adelante —
+  // ver también la ruta comentada en App.tsx.
+  // { slug: "tareas", label: "Tablero", path: "/tareas/tablero", icon: "🗒️" },
   // Gestor de usuarios: exclusivo de Root/Super Root, se ancla al final del
   // sidebar (ver MODULO_FINAL_PATH en RoleNav.tsx) en vez de mezclarse con el
   // resto de módulos operativos del día a día.

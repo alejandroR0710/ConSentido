@@ -9,11 +9,23 @@ export interface FilaTarea {
   titulo: string;
   descripcion: string | null;
   responsable: string;
+  /** true = "Equipo de <rol>" (tarea compartida), false = una persona
+   *  puntual — decide el color del badge de `responsable` (ver abajo). */
+  esEquipo: boolean;
   estado: "pendiente" | "completada";
   completadoPorNombre: string | null;
   completadoEn: string | null;
   vistaPrevia: boolean;
 }
+
+// Llamativo a propósito (pedido explícito, 2026-12-06) — azul para "de
+// equipo" (mismo tono que "en progreso" en otras pantallas), ámbar para una
+// persona puntual (mismo tono que "pendiente") — así se distingue de un
+// vistazo sin leer el texto.
+const CLASE_BADGE_RESPONSABLE = {
+  equipo: "bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300",
+  persona: "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300",
+};
 
 interface TareaFilaCheckboxProps {
   fila: FilaTarea;
@@ -52,7 +64,13 @@ export function TareaFilaCheckbox({ fila, puedeMarcar, guardando, onCambiar, onE
       <div className="min-w-0 flex-1">
         <p className="font-medium text-brand-ink dark:text-brand-vanilla">{fila.titulo}</p>
         {fila.descripcion && <p className="text-xs text-brand-ink/70 dark:text-brand-vanilla/70">{fila.descripcion}</p>}
-        <p className="text-xs text-brand-ink/60 dark:text-brand-vanilla/60">{fila.responsable}</p>
+        <span
+          className={`mt-1 inline-block max-w-full truncate rounded-full px-2 py-0.5 text-xs font-medium ${
+            CLASE_BADGE_RESPONSABLE[fila.esEquipo ? "equipo" : "persona"]
+          }`}
+        >
+          {fila.responsable}
+        </span>
         {completada && fila.completadoPorNombre && fila.completadoEn && (
           <p className="text-xs text-brand-green-700 dark:text-brand-vanilla/80">
             {fila.completadoPorNombre} · {formatHora(fila.completadoEn)}

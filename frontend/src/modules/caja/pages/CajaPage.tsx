@@ -82,7 +82,12 @@ export function CajaPage() {
     "ingreso" | "egreso" | "bolsillo" | "reset" | "administracion" | "reservaTaller" | null
   >(null);
   const [snapshotIngresoRestaurado, setSnapshotIngresoRestaurado] = useState<IngresoMinimizado | null>(null);
-  const { pendienteDeRestaurar, limpiarPendienteDeRestaurar } = useIngresosMinimizados();
+  const { pendienteDeRestaurar, limpiarPendienteDeRestaurar, restaurar } = useIngresosMinimizados();
+  // id bajo el que quedó minimizado "Registrar ingreso" al abrir el
+  // formulario de taller desde ahí (ver IngresoModal.tsx::onAbrirReservaTaller)
+  // — para poder restaurarlo si el usuario se devuelve sin terminar la
+  // reserva, en vez de perderlo (spec 2026-12-08).
+  const idIngresoAlAbrirTallerRef = useRef<string | null>(null);
   useEffect(() => {
     if (pendienteDeRestaurar?.origen.tipo !== "caja") return;
     setSnapshotIngresoRestaurado(pendienteDeRestaurar);
@@ -625,13 +630,24 @@ export function CajaPage() {
           }}
           onRegistrado={cargarResumenDeTurnoActual}
           snapshotRestaurado={snapshotIngresoRestaurado ?? undefined}
-          onAbrirReservaTaller={() => setModalAbierto("reservaTaller")}
+          onAbrirReservaTaller={(idFormularioMinimizado) => {
+            idIngresoAlAbrirTallerRef.current = idFormularioMinimizado;
+            setModalAbierto("reservaTaller");
+          }}
         />
       )}
 
       {modalAbierto === "reservaTaller" && (
         <NuevaReservaTallerModal
-          onClose={() => setModalAbierto(null)}
+          onClose={() => {
+            // Restaura "Registrar ingreso" tal como había quedado (si tenía
+            // algo escrito — si no, restaurar() no encuentra nada y de
+            // todos modos lo reabre en blanco) en vez de dejar al usuario
+            // sin cómo volver a su vista anterior.
+            const id = idIngresoAlAbrirTallerRef.current;
+            if (id) restaurar(id);
+            setModalAbierto("ingreso");
+          }}
           onCreated={() => {
             setModalAbierto(null);
             setMensaje("Reserva de taller creada");

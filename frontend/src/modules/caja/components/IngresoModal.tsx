@@ -67,7 +67,11 @@ interface IngresoModalProps {
   // ya tiene su propio estado de qué modal mostrar (ver CajaPage.tsx) y es
   // quien monta NuevaReservaTallerModal. Sin esta prop (resto de parents que
   // embeben IngresoModal, ej. "Pasar a factura"), el botón ni aparece.
-  onAbrirReservaTaller?: () => void;
+  // Recibe el `id` de este formulario (el mismo bajo el que se minimiza al
+  // desmontar, ver guardarComoMinimizado abajo) para que el padre pueda
+  // volver a restaurarlo si el usuario se devuelve desde el formulario de
+  // taller sin terminarlo (spec 2026-12-08: "no tengo manera de devolverme").
+  onAbrirReservaTaller?: (idFormularioMinimizado: string) => void;
 }
 
 let siguienteKeyLinea = 1;
@@ -808,7 +812,7 @@ export function IngresoModal({
                 type="button"
                 onClick={() => {
                   onCerrar();
-                  onAbrirReservaTaller();
+                  onAbrirReservaTaller(id);
                 }}
                 className="flex-1 rounded-md px-3 py-1.5 text-sm font-medium text-brand-ink/70 transition-colors hover:bg-brand-green-50 dark:text-brand-vanilla/70 dark:hover:bg-brand-green-700/40"
               >

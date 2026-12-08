@@ -99,6 +99,9 @@ export interface MovimientoCaja {
   categoria_gasto_nombre: string | null;
   proveedor_id?: string | null;
   proveedor_nombre?: string | null;
+  // Quién registró el movimiento — no se captura en ningún modal (sale solo
+  // de la sesión), se muestra en el comprobante como información extra.
+  usuario_nombre?: string | null;
   // De la venta que originó este ingreso, si la hay — se genera solo al
   // cobrar, no al imprimir (ver migao.service.ts::cerrarOrden).
   numero_factura?: string | null;

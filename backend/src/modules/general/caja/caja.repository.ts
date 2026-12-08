@@ -622,13 +622,25 @@ const JOIN_FACTURA_POR_MOVIMIENTO = `
          (mc.referencia_entidad = 'con_sentido_ventas' AND f.con_sentido_venta_id = mc.referencia_id)
 `;
 
+// Proveedor (a quién se le hace el egreso) y quién lo registró — faltaban en
+// listMovimientosPorTurno/listMovimientosDelDia (spec 2026-12-08: el
+// comprobante de un egreso de Bolsillo no mostraba el proveedor aunque
+// BolsilloModal.tsx sí lo captura) a pesar de que listEgresosBolsillo más
+// abajo ya los traía para OTRA pantalla (el detalle del Acumulado Total).
+const JOIN_PROVEEDOR_USUARIO_POR_MOVIMIENTO = `
+       LEFT JOIN proveedores p ON p.id = mc.proveedor_id
+       LEFT JOIN usuarios u ON u.id = mc.usuario_id
+`;
+
 export async function listMovimientosPorTurno(turnoId: string) {
   const result = await pool.query(
-    `SELECT mc.*, m.slug AS modulo_origen_slug, cg.nombre AS categoria_gasto_nombre, f.numero AS numero_factura
+    `SELECT mc.*, m.slug AS modulo_origen_slug, cg.nombre AS categoria_gasto_nombre, f.numero AS numero_factura,
+            p.nombre AS proveedor_nombre, u.nombre AS usuario_nombre
        FROM movimientos_caja mc
        LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
        LEFT JOIN categorias_gasto cg ON cg.id = mc.categoria_gasto_id
        ${JOIN_FACTURA_POR_MOVIMIENTO}
+       ${JOIN_PROVEEDOR_USUARIO_POR_MOVIMIENTO}
       WHERE mc.turno_id = $1
       ORDER BY mc.created_at DESC`,
     [turnoId],
@@ -1018,11 +1030,13 @@ export async function actualizarCierreCalculado(
  *  legible (módulo o categoría de gasto). */
 export async function listMovimientosDelDia(fecha: string) {
   const result = await pool.query(
-    `SELECT mc.*, m.slug AS modulo_origen_slug, cg.nombre AS categoria_gasto_nombre, f.numero AS numero_factura
+    `SELECT mc.*, m.slug AS modulo_origen_slug, cg.nombre AS categoria_gasto_nombre, f.numero AS numero_factura,
+            p.nombre AS proveedor_nombre, u.nombre AS usuario_nombre
        FROM movimientos_caja mc
        LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
        LEFT JOIN categorias_gasto cg ON cg.id = mc.categoria_gasto_id
        ${JOIN_FACTURA_POR_MOVIMIENTO}
+       ${JOIN_PROVEEDOR_USUARIO_POR_MOVIMIENTO}
       WHERE DATE_FORMAT(mc.created_at, '%Y-%m-%d') = $1
       ORDER BY mc.created_at ASC`,
     [fecha],

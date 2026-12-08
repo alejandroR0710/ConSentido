@@ -22,6 +22,9 @@ export function movimientoAReciboProps(m: MovimientoCaja): Omit<ReciboImprimible
   if (m.motivo) camposEncabezado.push({ etiqueta: "Motivo", valor: m.motivo });
   if (m.proveedor_nombre) camposEncabezado.push({ etiqueta: "Proveedor", valor: m.proveedor_nombre });
   camposEncabezado.push({ etiqueta: "Método", valor: m.metodo_pago });
+  // Info extra que no se captura en ningún modal (BolsilloModal/EgresoModal),
+  // sale sola de la sesión de quien lo registró — spec 2026-12-08.
+  if (m.usuario_nombre) camposEncabezado.push({ etiqueta: "Registrado por", valor: m.usuario_nombre });
 
   const monto = Number(m.monto);
   return {

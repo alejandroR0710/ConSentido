@@ -752,18 +752,21 @@ export async function crearCategoriaGasto(nombre: string, moduloOrigenSlug?: str
   return repo.crearCategoriaGasto(nombre, moduloOrigenSlug);
 }
 
-// La categoría "Vales" no la crea ningún usuario: la inserta la migración
-// del módulo y el código de vales.service.ts la busca después por este
-// nombre exacto (categoriaGastoValesId) — si Cajero (que ya tiene
-// general.caja.administrar_categorias) la renombra o le quita el módulo,
-// crear un vale empieza a fallar sin que nada en Caja avise por qué.
-const CATEGORIA_PROTEGIDA_VALES = "Vales";
+// La categoría del módulo de Vales (creada por su migración, normalmente
+// llamada "Vales" pero el nombre ya es libre de cambiar — ver abajo) está
+// anclada a ese módulo vía `modulo_id`: vales.service.ts la busca por ese
+// anclaje (categoriaGastoValesId), no por el nombre — si se le QUITA el
+// módulo (la reasigna a otra área o la deja sin área), crear un vale
+// empieza a fallar sin que nada en Caja avise por qué. Renombrarla es
+// seguro (spec 2026-12-08: "deveria dejarme poder editar el nombre") — lo
+// único protegido es el anclaje al módulo.
+const MODULO_PROTEGIDO_VALES = "vales";
 
 export async function actualizarCategoriaGasto(id: number, nombre: string, moduloOrigenSlug?: string) {
   const categorias = await repo.listCategoriasGasto();
   const actual = categorias.find((c) => c.id === id);
-  if (actual?.nombre === CATEGORIA_PROTEGIDA_VALES) {
-    throw Errors.conflict('La categoría "Vales" es de uso interno del módulo de Vales y no se puede renombrar ni reasignar de área.');
+  if (actual?.modulo_origen_slug === MODULO_PROTEGIDO_VALES && moduloOrigenSlug !== MODULO_PROTEGIDO_VALES) {
+    throw Errors.conflict("La categoría del módulo de Vales no se puede reasignar a otra área (o dejar sin área).");
   }
   return repo.actualizarCategoriaGasto(id, nombre, moduloOrigenSlug);
 }
@@ -771,8 +774,8 @@ export async function actualizarCategoriaGasto(id: number, nombre: string, modul
 export async function desactivarCategoriaGasto(id: number) {
   const categorias = await repo.listCategoriasGasto();
   const actual = categorias.find((c) => c.id === id);
-  if (actual?.nombre === CATEGORIA_PROTEGIDA_VALES) {
-    throw Errors.conflict('La categoría "Vales" es de uso interno del módulo de Vales y no se puede eliminar.');
+  if (actual?.modulo_origen_slug === MODULO_PROTEGIDO_VALES) {
+    throw Errors.conflict("La categoría del módulo de Vales es de uso interno y no se puede eliminar.");
   }
   return repo.desactivarCategoriaGasto(id);
 }

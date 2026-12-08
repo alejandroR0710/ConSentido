@@ -19,6 +19,13 @@ export function CategoriasPanel({ onActualizar }: CategoriasPanelProps) {
   const [formularioAbierto, setFormularioAbierto] = useState(false);
   const [guardando, setGuardando] = useState(false);
 
+  // La categoría del módulo de Vales está anclada a ese módulo (ver
+  // caja.service.ts::MODULO_PROTEGIDO_VALES) — el nombre ya se puede editar
+  // libre (spec 2026-12-08), pero el área no: nunca se ofrece "vales" como
+  // opción del selector, así que se mantiene aparte del estado `nuevaArea`.
+  const categoriaEditando = editando ? categorias.find((c) => c.id === editando) ?? null : null;
+  const esCategoriaVales = categoriaEditando?.modulo_origen_slug === "vales";
+
   useEffect(() => {
     cargarCategorias();
     cajaApi.listarProveedores().then(setProveedores).catch(() => {});
@@ -51,7 +58,7 @@ export function CategoriasPanel({ onActualizar }: CategoriasPanelProps) {
   async function editar(c: CategoriaGasto) {
     setEditando(c.id);
     setNuevaCategoria(c.nombre);
-    setNuevaArea(c.modulo_origen_slug ?? "");
+    setNuevaArea(c.modulo_origen_slug !== "vales" ? ((c.modulo_origen_slug as ModuloOrigenSlug | null) ?? "") : "");
     setFormularioAbierto(true);
     try {
       setProveedorIdsAnclados(await cajaApi.listarProveedoresDeCategoria(c.id));
@@ -79,7 +86,11 @@ export function CategoriasPanel({ onActualizar }: CategoriasPanelProps) {
     setError(null);
     try {
       const categoria = editando
-        ? await cajaApi.actualizarCategoriaGasto(editando, nuevaCategoria.trim(), nuevaArea || undefined)
+        ? await cajaApi.actualizarCategoriaGasto(
+            editando,
+            nuevaCategoria.trim(),
+            esCategoriaVales ? "vales" : nuevaArea || undefined,
+          )
         : await cajaApi.crearCategoriaGasto(nuevaCategoria.trim(), nuevaArea || undefined);
       await cajaApi.anclarProveedoresACategoria(categoria.id, proveedorIdsAnclados);
       cancelar();
@@ -160,18 +171,24 @@ export function CategoriasPanel({ onActualizar }: CategoriasPanelProps) {
           <label className="mb-1 block text-[11px] font-medium text-brand-ink/70 dark:text-brand-vanilla/70">
             Área por defecto (opcional)
           </label>
-          <select
-            value={nuevaArea}
-            onChange={(e) => setNuevaArea(e.target.value as ModuloOrigenSlug | "")}
-            className="w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-1.5 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
-          >
-            <option value="">Sin área específica</option>
-            {MODULOS_ORIGEN.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.icon} {m.label}
-              </option>
-            ))}
-          </select>
+          {esCategoriaVales ? (
+            <p className="w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-1.5 text-sm text-brand-ink/60 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla/60">
+              🔒 Módulo de Vales (de uso interno, no se puede reasignar)
+            </p>
+          ) : (
+            <select
+              value={nuevaArea}
+              onChange={(e) => setNuevaArea(e.target.value as ModuloOrigenSlug | "")}
+              className="w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-1.5 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
+            >
+              <option value="">Sin área específica</option>
+              {MODULOS_ORIGEN.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.icon} {m.label}
+                </option>
+              ))}
+            </select>
+          )}
           <p className="mt-1 text-[11px] text-brand-ink/50 dark:text-brand-vanilla/50">
             Todo egreso de esta categoría cuenta para esa área en el Dashboard, salvo que el egreso mismo elija otra.
           </p>
@@ -235,7 +252,7 @@ export function CategoriasPanel({ onActualizar }: CategoriasPanelProps) {
                 >
                   ✎
                 </button>
-                {c.nombre !== "Vales" && (
+                {c.modulo_origen_slug !== "vales" && (
                   <button
                     onClick={() => eliminar(c.id)}
                     aria-label="Eliminar categoría"

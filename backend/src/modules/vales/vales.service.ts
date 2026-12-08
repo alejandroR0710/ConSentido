@@ -6,7 +6,6 @@ import * as repo from "./vales.repository";
 import { CobrarValeInput, CrearValeInput, PagoValeInput, ReponerValeInput } from "./vales.schema";
 
 const ROLES_DUENO = new Set(["Root", "Super Root"]);
-const CATEGORIA_GASTO_VALES = "Vales";
 // `movimientos_caja.motivo` es TEXT, pero `caja_egresos_acumulado.motivo` es
 // VARCHAR(200) (ver database/mysql/schema.sql) — como un vale puede ir a
 // cualquiera de las dos según `fuente`, el motivo se recorta siempre al
@@ -19,8 +18,8 @@ function truncarMotivo(texto: string): string {
 }
 
 async function categoriaGastoValesId(): Promise<number> {
-  const id = await repo.getCategoriaGastoPorNombre(CATEGORIA_GASTO_VALES);
-  if (!id) throw Errors.conflict('No existe la categoría de gasto "Vales" — corre la migración del módulo de vales.');
+  const id = await repo.getCategoriaGastoDelModuloVales();
+  if (!id) throw Errors.conflict('No existe la categoría de gasto del módulo de Vales — corre la migración del módulo de vales.');
   return id;
 }
 

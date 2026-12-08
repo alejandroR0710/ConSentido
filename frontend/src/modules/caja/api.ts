@@ -133,9 +133,12 @@ export interface CategoriaGasto {
   id: number;
   nombre: string;
   activo: boolean;
-  // Área por defecto de esta categoría (opcional) — ver
-  // caja.repository.ts::crearCategoriaGasto.
-  modulo_origen_slug?: ModuloOrigenSlug | null;
+  // Área por defecto de esta categoría (opcional) — normalmente una de
+  // ModuloOrigenSlug, pero la categoría del módulo de Vales usa este mismo
+  // campo con el slug fijo "vales" (no una "área" elegible desde el
+  // selector) — ver caja.repository.ts::crearCategoriaGasto y
+  // CategoriasPanel.tsx::esCategoriaVales. Por eso `string`, no ModuloOrigenSlug.
+  modulo_origen_slug?: string | null;
   modulo_nombre?: string | null;
 }
 
@@ -338,7 +341,10 @@ export const cajaApi = {
   listarCategoriasGasto: () => apiFetch<CategoriaGasto[]>("/caja/categorias-gasto"),
   crearCategoriaGasto: (nombre: string, moduloOrigenSlug?: ModuloOrigenSlug) =>
     apiFetch<CategoriaGasto>("/caja/categorias-gasto", { method: "POST", body: { nombre, moduloOrigenSlug } }),
-  actualizarCategoriaGasto: (id: number, nombre: string, moduloOrigenSlug?: ModuloOrigenSlug) =>
+  // "vales" (fuera de ModuloOrigenSlug, no es una "área" elegible) solo lo
+  // manda CategoriasPanel.tsx al editar la categoría del módulo de Vales,
+  // para conservar ese anclaje — nunca se puede elegir a mano en el selector.
+  actualizarCategoriaGasto: (id: number, nombre: string, moduloOrigenSlug?: ModuloOrigenSlug | "vales") =>
     apiFetch<CategoriaGasto>(`/caja/categorias-gasto/${id}`, {
       method: "PATCH",
       body: { nombre, moduloOrigenSlug },

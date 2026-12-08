@@ -59,8 +59,17 @@ export async function getValeParaActualizar(client: PoolClient, id: string) {
   return result.rowCount ? result.rows[0] : null;
 }
 
-export async function getCategoriaGastoPorNombre(nombre: string, executor: Executor = pool) {
-  const result = await executor.query(`SELECT id FROM categorias_gasto WHERE nombre = $1`, [nombre]);
+/** Por el `modulo_id` de la categoría (vía el slug fijo del módulo 'vales'),
+ *  NO por su nombre — a diferencia del nombre, el slug del módulo nunca
+ *  cambia desde la pantalla de Categorías de Gasto, así que renombrar la
+ *  categoría "Vales" ya no rompe esta búsqueda (spec 2026-12-08). */
+export async function getCategoriaGastoDelModuloVales(executor: Executor = pool) {
+  const result = await executor.query(
+    `SELECT cg.id FROM categorias_gasto cg
+       JOIN modulos m ON m.id = cg.modulo_id
+      WHERE m.slug = 'vales'
+      LIMIT 1`,
+  );
   return result.rowCount ? (result.rows[0].id as number) : null;
 }
 

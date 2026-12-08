@@ -36,6 +36,8 @@ interface TareaFilaCheckboxProps {
   onCambiar: (completar: boolean) => void;
   /** Botón "Editar" — solo lo pasa el caller cuando es Root/Super Root. */
   onEditar?: () => void;
+  /** Botón "Eliminar" — solo lo pasa el caller cuando es Root/Super Root. */
+  onEliminar?: () => void;
 }
 
 /**
@@ -44,7 +46,7 @@ interface TareaFilaCheckboxProps {
  * aplica. Mismo componente para "mis tareas" (empleado) y la vista de equipo
  * (admin) — el caller decide qué datos trae `fila` y si puede marcarla.
  */
-export function TareaFilaCheckbox({ fila, puedeMarcar, guardando, onCambiar, onEditar }: TareaFilaCheckboxProps) {
+export function TareaFilaCheckbox({ fila, puedeMarcar, guardando, onCambiar, onEditar, onEliminar }: TareaFilaCheckboxProps) {
   const completada = fila.estado === "completada";
   return (
     <div
@@ -82,14 +84,27 @@ export function TareaFilaCheckbox({ fila, puedeMarcar, guardando, onCambiar, onE
           </p>
         )}
       </div>
-      {onEditar && (
-        <button
-          type="button"
-          onClick={onEditar}
-          className="shrink-0 rounded-md border border-brand-vanilla-dark px-3 py-1 text-xs dark:border-brand-green-700"
-        >
-          Editar
-        </button>
+      {(onEditar || onEliminar) && (
+        <div className="flex shrink-0 gap-1.5">
+          {onEditar && (
+            <button
+              type="button"
+              onClick={onEditar}
+              className="rounded-md border border-brand-vanilla-dark px-3 py-1 text-xs dark:border-brand-green-700"
+            >
+              Editar
+            </button>
+          )}
+          {onEliminar && (
+            <button
+              type="button"
+              onClick={onEliminar}
+              className="rounded-md border border-red-200 px-3 py-1 text-xs text-red-600 dark:border-red-900 dark:text-red-400"
+            >
+              Eliminar
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

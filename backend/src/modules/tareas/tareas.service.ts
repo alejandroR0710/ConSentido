@@ -282,6 +282,22 @@ export async function editarSoloEstaFecha(
 }
 
 /**
+ * Borrado lógico (Spec: "poder eliminarlas" además de editar, 2026-12-08):
+ * pone `activo = false` en vez de un DELETE físico — evita romper el FK de
+ * `tareas_instancia.plantilla_id` (sin ON DELETE CASCADE) contra instancias ya
+ * generadas, y conserva el historial de quién hizo qué en fechas pasadas.
+ * `listarPlantillasAplicables*` ya filtran por `activo = true`, así que deja
+ * de generarse/aparecer para cualquier fecha nueva; `listarInstanciasDeUsuario`
+ * también filtra por `p.activo` para que tampoco siga viéndose hoy si la
+ * instancia ya se había generado antes de eliminarla.
+ */
+export async function eliminarPlantilla(id: string): Promise<void> {
+  const existente = await repo.obtenerPlantillaPorId(id);
+  if (!existente) throw Errors.notFound("Plantilla no encontrada");
+  await repo.actualizarPlantilla(id, { activo: false });
+}
+
+/**
  * Vista de equipo de Root/Super Root: el día completo de TODO el mundo, no
  * filtrado por usuario — una tarea de rol con 3 personas aparece UNA sola
  * vez (colapsada por plantilla), ya que `cambiarEstado` mantiene

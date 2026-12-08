@@ -172,6 +172,11 @@ export function editarSoloEstaFecha(id: string, cambios: EditarOcurrenciaCambios
   });
 }
 
+/** Elimina (borrado lógico) una plantilla. Requiere `tareas.gestionar`. */
+export function eliminarPlantilla(id: string) {
+  return apiFetch<{ ok: true }>(`/tareas/plantillas/${id}`, { method: "DELETE" });
+}
+
 /** Vista de equipo del día (Root/Super Root): todas las tareas de todo el
  *  mundo, colapsadas por plantilla. Requiere `tareas.gestionar`. Sin `fecha`
  *  el backend resuelve "hoy". */

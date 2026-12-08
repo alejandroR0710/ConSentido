@@ -181,13 +181,18 @@ export async function generarInstanciasFaltantes(
   }
 }
 
+/** `p.activo = true`: una plantilla eliminada (ver eliminarPlantilla, borrado
+ *  lógico) no debe seguir apareciendo para el empleado aunque su instancia de
+ *  hoy ya se hubiera generado antes de eliminarla — mismo criterio que ya
+ *  aplicaban listarPlantillasAplicables*, acá extendido a instancias ya
+ *  creadas. */
 export async function listarInstanciasDeUsuario(usuarioId: string, fecha: string): Promise<InstanciaTarea[]> {
   const result = await pool.query(
     `SELECT ${COLUMNAS_INSTANCIA}
        FROM tareas_instancia i
        JOIN tareas_plantilla p ON p.id = i.plantilla_id
        LEFT JOIN usuarios au ON au.id = i.actualizado_por_id
-      WHERE i.usuario_id = $1 AND i.fecha = $2
+      WHERE i.usuario_id = $1 AND i.fecha = $2 AND p.activo = true
       ORDER BY p.orden ASC`,
     [usuarioId, fecha],
   );

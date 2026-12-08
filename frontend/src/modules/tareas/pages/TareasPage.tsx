@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { ApiError } from "../../../shared/api/client";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { tieneAccesoTotal } from "../../../shared/auth/roles";
+import { Modal } from "../../../shared/components/Modal";
 import { useRegistrarRefresco } from "../../../shared/refresh/RefrescoContext";
 import { usuariosApi, type Rol, type Usuario } from "../../general/api";
 import {
   cambiarEstadoTarea,
+  eliminarPlantilla,
   obtenerMisTareas,
   obtenerTareasDelDiaEquipo,
   type InstanciaTarea,
@@ -48,6 +50,8 @@ export function TareasPage() {
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [formularioAbierto, setFormularioAbierto] = useState(false);
   const [plantillaEditandoId, setPlantillaEditandoId] = useState<string | null>(null);
+  const [confirmandoEliminarId, setConfirmandoEliminarId] = useState<string | null>(null);
+  const [eliminando, setEliminando] = useState(false);
 
   async function cargar() {
     try {
@@ -134,6 +138,20 @@ export function TareasPage() {
     setFormularioAbierto(true);
   }
 
+  async function confirmarEliminar() {
+    if (!confirmandoEliminarId) return;
+    setEliminando(true);
+    try {
+      await eliminarPlantilla(confirmandoEliminarId);
+      setConfirmandoEliminarId(null);
+      await cargar();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo eliminar la tarea");
+    } finally {
+      setEliminando(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <div>
@@ -197,6 +215,7 @@ export function TareasPage() {
                     guardando={guardandoId === f.instanciaId}
                     onCambiar={(completar) => onCambiar(f, completar)}
                     onEditar={esAdmin ? () => abrirEditar(f) : undefined}
+                    onEliminar={esAdmin ? () => setConfirmandoEliminarId(f.plantillaId) : undefined}
                   />
                 ))}
               </div>
@@ -217,6 +236,7 @@ export function TareasPage() {
                     guardando={guardandoId === f.instanciaId}
                     onCambiar={(completar) => onCambiar(f, completar)}
                     onEditar={esAdmin ? () => abrirEditar(f) : undefined}
+                    onEliminar={esAdmin ? () => setConfirmandoEliminarId(f.plantillaId) : undefined}
                   />
                 ))}
               </div>
@@ -237,6 +257,35 @@ export function TareasPage() {
             await cargar();
           }}
         />
+      )}
+
+      {confirmandoEliminarId && (
+        <Modal
+          titulo="Eliminar tarea"
+          onCerrar={() => setConfirmandoEliminarId(null)}
+          tono="advertencia"
+          maxWidth="sm:max-w-sm"
+        >
+          <p className="mb-4 text-sm text-brand-ink dark:text-brand-vanilla">
+            ¿Eliminar esta tarea? Deja de aparecer para todo el equipo, no se puede deshacer.
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setConfirmandoEliminarId(null)}
+              disabled={eliminando}
+              className="flex-1 rounded-md border border-brand-vanilla-dark px-4 py-3 font-medium disabled:opacity-60 dark:border-brand-green-700"
+            >
+              Cancelar
+            </button>
+            <button
+              onClick={confirmarEliminar}
+              disabled={eliminando}
+              className="flex-1 rounded-md bg-red-600 px-4 py-3 font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+            >
+              {eliminando ? "Eliminando..." : "Sí, eliminar"}
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   );

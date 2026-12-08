@@ -180,6 +180,16 @@ tareasRouter.patch(
   }),
 );
 
+// Borrado lógico (activo = false) — ver tareas.service.ts::eliminarPlantilla.
+tareasRouter.delete(
+  "/plantillas/:id",
+  requirePermission("tareas.gestionar"),
+  asyncHandler(async (req: Request, res: Response) => {
+    await service.eliminarPlantilla(req.params.id);
+    return ok(res, { ok: true });
+  }),
+);
+
 // Vista de equipo de Root/Super Root: el día completo de todo el mundo,
 // colapsado por plantilla — ver tareas.service.ts::obtenerTareasDelDiaEquipo.
 tareasRouter.get(

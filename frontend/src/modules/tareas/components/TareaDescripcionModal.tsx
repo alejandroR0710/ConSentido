@@ -15,7 +15,7 @@ interface TareaDescripcionModalProps {
 export function TareaDescripcionModal({ titulo, descripcion, onCerrar }: TareaDescripcionModalProps) {
   return (
     <Modal titulo={titulo} onCerrar={onCerrar} maxWidth="sm:max-w-lg">
-      <p className="whitespace-pre-wrap text-lg leading-relaxed text-brand-ink dark:text-brand-vanilla">
+      <p className="whitespace-pre-wrap p-2 text-xl leading-relaxed text-brand-ink dark:text-brand-vanilla">
         {descripcion}
       </p>
       <button

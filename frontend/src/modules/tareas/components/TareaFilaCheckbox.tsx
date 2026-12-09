@@ -38,15 +38,20 @@ interface TareaFilaCheckboxProps {
   onEditar?: () => void;
   /** Botón "Eliminar" — solo lo pasa el caller cuando es Root/Super Root. */
   onEliminar?: () => void;
+  /** Clic en el título cuando hay descripción — abre la vista de detalle
+   *  (spec 2026-12-08: la lista ya no muestra la descripción en línea). */
+  onVerDescripcion?: () => void;
 }
 
 /**
  * Una fila de la lista vertical de tareas del día: casilla grande a la
  * izquierda, título + responsable, y quién/cuándo la completó debajo cuando
- * aplica. Mismo componente para "mis tareas" (empleado) y la vista de equipo
- * (admin) — el caller decide qué datos trae `fila` y si puede marcarla.
+ * aplica. La descripción ya no se muestra aquí — si existe, el título es
+ * clickeable y abre una vista de detalle aparte (más fácil de leer). Mismo
+ * componente para "mis tareas" (empleado) y la vista de equipo (admin) — el
+ * caller decide qué datos trae `fila` y si puede marcarla.
  */
-export function TareaFilaCheckbox({ fila, puedeMarcar, guardando, onCambiar, onEditar, onEliminar }: TareaFilaCheckboxProps) {
+export function TareaFilaCheckbox({ fila, puedeMarcar, guardando, onCambiar, onEditar, onEliminar, onVerDescripcion }: TareaFilaCheckboxProps) {
   const completada = fila.estado === "completada";
   return (
     <div
@@ -64,8 +69,17 @@ export function TareaFilaCheckbox({ fila, puedeMarcar, guardando, onCambiar, onE
         className="mt-0.5 h-6 w-6 shrink-0 accent-brand-green-700 disabled:opacity-50"
       />
       <div className="min-w-0 flex-1">
-        <p className="font-medium text-brand-ink dark:text-brand-vanilla">{fila.titulo}</p>
-        {fila.descripcion && <p className="text-xs text-brand-ink/70 dark:text-brand-vanilla/70">{fila.descripcion}</p>}
+        {fila.descripcion && onVerDescripcion ? (
+          <button
+            type="button"
+            onClick={onVerDescripcion}
+            className="text-left font-medium text-brand-ink underline-offset-2 hover:underline dark:text-brand-vanilla"
+          >
+            {fila.titulo}
+          </button>
+        ) : (
+          <p className="font-medium text-brand-ink dark:text-brand-vanilla">{fila.titulo}</p>
+        )}
         <span
           className={`mt-1 inline-block max-w-full truncate rounded-full px-2 py-0.5 text-xs font-medium ${
             CLASE_BADGE_RESPONSABLE[fila.esEquipo ? "equipo" : "persona"]

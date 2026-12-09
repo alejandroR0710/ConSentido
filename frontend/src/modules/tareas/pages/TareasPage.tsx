@@ -14,6 +14,7 @@ import {
   type TareaEquipoDia,
 } from "../api";
 import { HoySemanaToggle } from "../components/HoySemanaToggle";
+import { TareaDescripcionModal } from "../components/TareaDescripcionModal";
 import { TareaFilaCheckbox, type FilaTarea } from "../components/TareaFilaCheckbox";
 import { TareaFormModal } from "../components/TareaFormModal";
 import { fechaISOHoy, formatearFechaLarga } from "../fechas";
@@ -52,6 +53,7 @@ export function TareasPage() {
   const [plantillaEditandoId, setPlantillaEditandoId] = useState<string | null>(null);
   const [confirmandoEliminarId, setConfirmandoEliminarId] = useState<string | null>(null);
   const [eliminando, setEliminando] = useState(false);
+  const [filaVerDescripcion, setFilaVerDescripcion] = useState<FilaConPlantilla | null>(null);
 
   async function cargar() {
     try {
@@ -216,6 +218,7 @@ export function TareasPage() {
                     onCambiar={(completar) => onCambiar(f, completar)}
                     onEditar={esAdmin ? () => abrirEditar(f) : undefined}
                     onEliminar={esAdmin ? () => setConfirmandoEliminarId(f.plantillaId) : undefined}
+                    onVerDescripcion={f.descripcion ? () => setFilaVerDescripcion(f) : undefined}
                   />
                 ))}
               </div>
@@ -237,6 +240,7 @@ export function TareasPage() {
                     onCambiar={(completar) => onCambiar(f, completar)}
                     onEditar={esAdmin ? () => abrirEditar(f) : undefined}
                     onEliminar={esAdmin ? () => setConfirmandoEliminarId(f.plantillaId) : undefined}
+                    onVerDescripcion={f.descripcion ? () => setFilaVerDescripcion(f) : undefined}
                   />
                 ))}
               </div>
@@ -286,6 +290,14 @@ export function TareasPage() {
             </button>
           </div>
         </Modal>
+      )}
+
+      {filaVerDescripcion && filaVerDescripcion.descripcion && (
+        <TareaDescripcionModal
+          titulo={filaVerDescripcion.titulo}
+          descripcion={filaVerDescripcion.descripcion}
+          onCerrar={() => setFilaVerDescripcion(null)}
+        />
       )}
     </div>
   );

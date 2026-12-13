@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { ApiError } from "../../../shared/api/client";
 import { Modal } from "../../../shared/components/Modal";
 import { MoneyInput } from "../../../shared/components/MoneyInput";
-import { migaoApi, type CategoriaProducto, type InventarioProducto } from "../api";
+import { migaoApi, type CategoriaProducto, type GrupoOpciones, type InventarioProducto } from "../api";
 import { SelectorEmplatado } from "./SelectorEmplatado";
+import { SelectorGruposOpciones } from "./SelectorGruposOpciones";
 import { SelectorIngredientes, type FilaIngrediente } from "./SelectorIngredientes";
 
 interface NuevoProductoModalProps {
@@ -33,11 +34,39 @@ export function NuevoProductoModal({
   const [inventario, setInventario] = useState<InventarioProducto[]>([]);
   const [ingredientes, setIngredientes] = useState<FilaIngrediente[]>([]);
 
+  const [catalogoGrupos, setCatalogoGrupos] = useState<GrupoOpciones[]>([]);
+  const [grupoIds, setGrupoIds] = useState<string[]>([]);
+  const [creandoGrupo, setCreandoGrupo] = useState(false);
+
   useEffect(() => {
     migaoApi.listarInventario().then(setInventario).catch(() => {
       /* el selector de ingredientes simplemente queda vacío */
     });
+    migaoApi.listarGruposOpciones().then(setCatalogoGrupos).catch(() => {
+      /* el selector de variantes/adicionales simplemente queda vacío */
+    });
   }, []);
+
+  async function crearGrupo(input: { nombre: string; tipo: "variante" | "adicional"; opciones: { nombre: string; precioExtra: number }[] }) {
+    setCreandoGrupo(true);
+    try {
+      const grupo = await migaoApi.crearGrupoOpciones(input);
+      setCatalogoGrupos((actual) => [...actual, grupo]);
+      setGrupoIds((actual) => [...actual, grupo.id]);
+    } finally {
+      setCreandoGrupo(false);
+    }
+  }
+
+  async function editarGrupo(id: string, input: { nombre: string; tipo: "variante" | "adicional"; opciones: { nombre: string; precioExtra: number }[] }) {
+    setCreandoGrupo(true);
+    try {
+      const grupo = await migaoApi.editarGrupoOpciones(id, input);
+      setCatalogoGrupos((actual) => actual.map((g) => (g.id === id ? grupo : g)));
+    } finally {
+      setCreandoGrupo(false);
+    }
+  }
 
   async function crearCategoria() {
     if (!nuevaCategoria.trim()) return;
@@ -70,6 +99,9 @@ export function NuevoProductoModal({
       const ingredientesCompletos = ingredientes.filter((i) => i.inventarioProductoId);
       if (ingredientesCompletos.length > 0) {
         await migaoApi.guardarIngredientesProducto(producto.id, ingredientesCompletos);
+      }
+      if (grupoIds.length > 0) {
+        await migaoApi.guardarGruposDeProducto(producto.id, grupoIds);
       }
       await onCreado();
       onCerrar();
@@ -141,6 +173,15 @@ export function NuevoProductoModal({
       <SelectorEmplatado value={emplatadoId} onChange={setEmplatadoId} />
 
       <SelectorIngredientes inventario={inventario} value={ingredientes} onChange={setIngredientes} />
+
+      <SelectorGruposOpciones
+        catalogo={catalogoGrupos}
+        value={grupoIds}
+        onChange={setGrupoIds}
+        onCrearGrupo={crearGrupo}
+        onEditarGrupo={editarGrupo}
+        creando={creandoGrupo}
+      />
 
       {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
 

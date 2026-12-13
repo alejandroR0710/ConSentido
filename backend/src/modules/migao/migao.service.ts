@@ -12,6 +12,7 @@ import * as inventarioService from "./inventario.service";
 import * as repo from "./migao.repository";
 import {
   AgregarItemInput,
+  AsignarGruposProductoInput,
   CambiarMesaInput,
   EditarNombreOrdenInput,
   CerrarCobroAdministrativoInput,
@@ -24,6 +25,7 @@ import {
   EditarItemInput,
   EditarMesaInput,
   EditarProductoInput,
+  GrupoOpcionInput,
   IniciarCobroInput,
   PagarItemsInput,
   PosicionMesaInput,
@@ -352,6 +354,65 @@ export async function editarProducto(id: string, input: EditarProductoInput) {
   return producto;
 }
 
+/** Catálogo reutilizable de grupos de variantes/adicionales (ej. "Sabores de
+ *  helado") — se administra desde la pantalla de Producto, igual permisos
+ *  que el catálogo de productos (spec 2026-12-13). */
+export async function listarGruposOpciones() {
+  return repo.listGruposOpciones();
+}
+
+export async function crearGrupoOpciones(input: GrupoOpcionInput) {
+  return repo.crearGrupoOpciones(input.nombre, input.tipo, input.opciones);
+}
+
+export async function editarGrupoOpciones(id: string, input: GrupoOpcionInput) {
+  const grupo = await repo.actualizarGrupoOpciones(id, input.nombre, input.opciones);
+  if (!grupo) throw Errors.notFound("Grupo no encontrado");
+  return grupo;
+}
+
+export async function desactivarGrupoOpciones(id: string) {
+  await repo.desactivarGrupoOpciones(id);
+}
+
+export async function obtenerGruposDeProducto(productoId: string) {
+  return repo.listGruposDeProducto(productoId);
+}
+
+export async function guardarGruposDeProducto(productoId: string, input: AsignarGruposProductoInput) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await repo.reemplazarGruposDeProducto(client, productoId, input.grupoIds);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** A partir de los ids de opciones_grupo que mandó el mesero, calcula el
+ *  recargo real sumando precio_extra VIGENTE en la base de datos (nunca un
+ *  precio mandado por el cliente) y arma las filas listas para guardar en
+ *  orden_item_opciones una vez exista el ítem. */
+async function resolverOpcionesElegidas(opcionesIds: string[] | undefined, executor: Pool | PoolClient) {
+  if (!opcionesIds || opcionesIds.length === 0) {
+    return { recargo: 0, filas: [] as Parameters<typeof repo.insertarOpcionesDeItem>[2] };
+  }
+  const opciones = await repo.getOpcionesPorIds(opcionesIds, executor);
+  const recargo = opciones.reduce((acc, o) => acc + Number(o.precio_extra), 0);
+  const filas = opciones.map((o) => ({
+    opcionId: o.id as string,
+    grupoNombre: o.grupo_nombre as string,
+    opcionNombre: o.opcion_nombre as string,
+    tipo: o.tipo as string,
+    precioExtra: Number(o.precio_extra),
+  }));
+  return { recargo, filas };
+}
+
 export async function actualizarImagenProducto(id: string, imagenUrl: string) {
   const producto = await repo.actualizarImagenProductoMigao(id, imagenUrl);
   if (!producto) throw Errors.notFound("Producto no encontrado");
@@ -379,19 +440,21 @@ export async function crearOrden(meseroId: string, rolIds: number[], input: Crea
     const orden = await repo.crearOrden(meseroId, mesa.id, input.clienteId, input.numeroPersonas, client);
 
     for (const item of input.items) {
+      const { recargo, filas } = await resolverOpcionesElegidas(item.opcionesIds, client);
       const nuevoItem = await repo.agregarItem(
         orden.id,
         item.productoId,
         item.cantidad,
-        item.precioUnitario,
+        item.precioUnitario + recargo,
         item.observaciones,
         client,
       );
+      if (filas.length > 0) await repo.insertarOpcionesDeItem(client, nuevoItem.id, filas);
       await repo.insertHistorial(client, {
         ordenId: orden.id,
         ordenItemId: nuevoItem.id,
         accion: "item_agregado",
-        detalle: { cantidad: item.cantidad, precioUnitario: item.precioUnitario },
+        detalle: { cantidad: item.cantidad, precioUnitario: item.precioUnitario + recargo },
         usuarioId: meseroId,
       });
       // El consumo de inventario ya NO pasa acá: se descuenta recién cuando
@@ -436,12 +499,15 @@ export async function agregarItem(
   let alertasInventario: string[] = [];
   try {
     await client.query("BEGIN");
-    item = await repo.agregarItem(ordenId, input.productoId, input.cantidad, input.precioUnitario, input.observaciones, client);
+    const { recargo, filas } = await resolverOpcionesElegidas(input.opcionesIds, client);
+    const precioFinal = input.precioUnitario + recargo;
+    item = await repo.agregarItem(ordenId, input.productoId, input.cantidad, precioFinal, input.observaciones, client);
+    if (filas.length > 0) await repo.insertarOpcionesDeItem(client, item.id, filas);
     await repo.insertHistorial(client, {
       ordenId,
       ordenItemId: item.id,
       accion: "item_agregado",
-      detalle: { cantidad: input.cantidad, precioUnitario: input.precioUnitario },
+      detalle: { cantidad: input.cantidad, precioUnitario: precioFinal },
       usuarioId,
     });
     if (consumirInmediato) {

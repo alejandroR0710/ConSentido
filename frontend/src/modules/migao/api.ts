@@ -139,6 +139,18 @@ export interface HistorialEntradaIngresoManual {
 
 export type HistorialOrdenEntrada = HistorialEntradaOrden | HistorialEntradaIngresoManual;
 
+// Una variante o adicional ya elegido para un ítem, "congelado" con su
+// nombre y precio de ese momento (ver orden_item_opciones) — no cambia si
+// después se edita/borra el grupo/opción del catálogo.
+export interface OpcionElegida {
+  grupoNombre: string;
+  opcionNombre: string;
+  tipo: "variante" | "adicional";
+  // Decimal tal como viene de la base de datos (ver precio/costo en esta
+  // misma API) — convertir con Number(...) antes de sumarlo.
+  precioExtra: string;
+}
+
 export interface OrdenItem {
   id: number;
   producto_id: string;
@@ -147,6 +159,7 @@ export interface OrdenItem {
   precio_unitario: string;
   estado: string;
   observaciones: string | null;
+  opciones_elegidas: OpcionElegida[];
   subtotal: number;
   es_para_llevar: boolean;
   // null = todavía no se ha cobrado; con valor, qué venta ya lo pagó (ver
@@ -218,6 +231,9 @@ export interface ItemCocina {
   // Solo la cola activa (GET /cocina/items) los trae — el historial de
   // despachados no los necesita, así que quedan opcionales.
   observaciones?: string | null;
+  // Variantes/adicionales elegidos para este ítem (ver OpcionElegida) — el
+  // detalle que cocina necesita ver para preparar bien el producto.
+  opciones_elegidas?: OpcionElegida[] | null;
   producto_descripcion?: string | null;
   // Si el producto tiene una presentación de emplatado asignada (ver
   // recetario_emplatados), acá llega todo lo necesario para que el botón
@@ -245,6 +261,28 @@ export interface IngredienteLimitante {
   sinStock: boolean;
 }
 
+// Una opción dentro de un grupo (ej. "Chocolate" dentro de "Sabores de
+// helado") — precioExtra en 0 es lo normal en un grupo tipo "variante".
+export interface OpcionGrupo {
+  id: string;
+  nombre: string;
+  // Decimal tal como viene de la base de datos (ver precio/costo en esta
+  // misma API) — convertir con Number(...) antes de sumarlo.
+  precioExtra: string;
+}
+
+// Grupo reutilizable de variantes/adicionales — se crea una vez en el
+// catálogo y se asigna a todos los productos que lo necesiten (spec
+// 2026-12-13). "variante": el mesero elige UNA, no cambia el precio (ej. el
+// sabor del helado). "adicional": puede elegir ninguna, una o varias, cada
+// una suma su propio precio (ej. una porción de queso).
+export interface GrupoOpciones {
+  id: string;
+  nombre: string;
+  tipo: "variante" | "adicional";
+  opciones: OpcionGrupo[];
+}
+
 export interface Producto {
   id: string;
   nombre: string;
@@ -261,6 +299,9 @@ export interface Producto {
   // Cuál(es) ingrediente(s) de la receta son el problema — un producto puede
   // tener varios, y el que le falta stock no siempre es el más obvio.
   ingredientes_limitantes: IngredienteLimitante[] | null;
+  // Grupos de variantes/adicionales asignados a este producto — [] si no
+  // tiene ninguno (la gran mayoría del menú).
+  grupos_opciones: GrupoOpciones[];
 }
 
 /** Fila del buscador combinado de Cotizaciones (Migao + Con Sentido +
@@ -874,6 +915,26 @@ export const migaoApi = {
       method: "POST",
       body: { productoId, cantidad, precioUnitario, observaciones },
     }),
+
+  // Catálogo reutilizable de grupos de variantes/adicionales — se administra
+  // desde la pantalla de Producto (ver GrupoOpciones).
+  listarGruposOpciones: () => apiFetch<GrupoOpciones[]>("/migao/grupos-opciones"),
+  crearGrupoOpciones: (input: { nombre: string; tipo: "variante" | "adicional"; opciones: { nombre: string; precioExtra: number }[] }) =>
+    apiFetch<GrupoOpciones>("/migao/grupos-opciones", { method: "POST", body: input }),
+  editarGrupoOpciones: (
+    id: string,
+    input: { nombre: string; tipo: "variante" | "adicional"; opciones: { nombre: string; precioExtra: number }[] },
+  ) => apiFetch<GrupoOpciones>(`/migao/grupos-opciones/${id}`, { method: "PATCH", body: input }),
+  eliminarGrupoOpciones: (id: string) =>
+    apiFetch<{ eliminado: boolean }>(`/migao/grupos-opciones/${id}`, { method: "DELETE" }),
+  // Qué grupos ya existentes aplican a un producto — igual patrón que la
+  // receta de ingredientes (GET trae lo asignado, PUT reemplaza completo).
+  obtenerGruposDeProducto: (productoId: string) => apiFetch<string[]>(`/migao/productos/${productoId}/grupos-opciones`),
+  guardarGruposDeProducto: (productoId: string, grupoIds: string[]) =>
+    apiFetch<{ guardado: boolean }>(`/migao/productos/${productoId}/grupos-opciones`, {
+      method: "PUT",
+      body: { grupoIds },
+    }),
   subirImagenProducto: (id: string, file: File) => apiUpload<ProductoAdmin>(`/migao/productos/${id}/imagen`, file),
   listarCategorias: () => apiFetch<CategoriaProducto[]>("/migao/categorias"),
   crearCategoria: (nombre: string) =>
@@ -881,7 +942,13 @@ export const migaoApi = {
   listarItemsActivos: () => apiFetch<ItemActivo[]>("/migao/items/activos"),
   crearOrden: (
     mesaNumero: string,
-    items: { productoId: string; cantidad: number; precioUnitario: number; observaciones?: string }[],
+    items: {
+      productoId: string;
+      cantidad: number;
+      precioUnitario: number;
+      observaciones?: string;
+      opcionesIds?: string[];
+    }[],
     numeroPersonas?: number,
     piso?: number,
   ) =>
@@ -895,10 +962,11 @@ export const migaoApi = {
     cantidad: number,
     precioUnitario: number,
     observaciones?: string,
+    opcionesIds?: string[],
   ) =>
     apiFetch<OrdenItem & { alertasInventario: string[] }>(`/migao/ordenes/${ordenId}/items`, {
       method: "POST",
-      body: { productoId, cantidad, precioUnitario, observaciones },
+      body: { productoId, cantidad, precioUnitario, observaciones, opcionesIds },
     }),
   // Un ítem ya cargado no admite editarle la observación (ver editarItemSchema
   // en el backend) — por eso acá solo se manda la cantidad.

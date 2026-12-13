@@ -329,6 +329,20 @@ export function CocinaPage() {
                           className="rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-lg font-semibold text-brand-ink dark:bg-amber-950/30 dark:text-brand-vanilla"
                         >
                           {formatCantidad(item.cantidad)}× {item.producto_nombre}
+                          {(item.opciones_elegidas ?? []).map((o, i) =>
+                            o.tipo === "adicional" ? (
+                              <span
+                                key={i}
+                                className="mt-1 ml-1 inline-block rounded bg-amber-400 px-1.5 py-0.5 text-xs font-bold text-brand-ink dark:bg-amber-600 dark:text-brand-vanilla"
+                              >
+                                + {o.opcionNombre}
+                              </span>
+                            ) : (
+                              <span key={i} className="mt-1 block text-sm font-normal text-brand-ink dark:text-brand-vanilla">
+                                {o.opcionNombre}
+                              </span>
+                            ),
+                          )}
                           {item.observaciones && (
                             <span className="mt-1 block w-fit rounded bg-amber-400 px-1.5 py-0.5 text-xs font-bold text-brand-ink dark:bg-amber-600 dark:text-brand-vanilla">
                               ⚠ {item.observaciones}
@@ -376,6 +390,20 @@ export function CocinaPage() {
                             <span className="block text-lg font-semibold text-brand-ink dark:text-brand-vanilla">
                               {formatCantidad(item.cantidad)}× {item.producto_nombre}
                             </span>
+                            {(item.opciones_elegidas ?? []).map((o, i) =>
+                              o.tipo === "adicional" ? (
+                                <span
+                                  key={i}
+                                  className="mt-1 ml-1 inline-block rounded bg-amber-400 px-1.5 py-0.5 text-xs font-bold text-brand-ink dark:bg-amber-600 dark:text-brand-vanilla"
+                                >
+                                  + {o.opcionNombre}
+                                </span>
+                              ) : (
+                                <span key={i} className="mt-1 block text-sm font-normal text-brand-ink dark:text-brand-vanilla">
+                                  {o.opcionNombre}
+                                </span>
+                              ),
+                            )}
                             {item.observaciones && (
                               <span className="mt-1 block w-fit rounded bg-amber-400 px-1.5 py-0.5 text-xs font-bold text-brand-ink dark:bg-amber-600 dark:text-brand-vanilla">
                                 ⚠ {item.observaciones}

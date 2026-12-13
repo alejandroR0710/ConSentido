@@ -46,8 +46,39 @@ export const agregarItemSchema = z.object({
   precioUnitario: z.number().nonnegative(),
   // Nota del mesero (ej. "sin azúcar"): solo visible para Cocina al empezar a preparar.
   observaciones: z.string().trim().max(300).optional(),
+  // Ids de opciones_grupo elegidas (variantes y/o adicionales del producto).
+  // El servidor recalcula el recargo real desde la base de datos a partir de
+  // estos ids — nunca confía en un precio que mande el cliente para esta
+  // parte (spec 2026-12-13).
+  opcionesIds: z.array(z.string().uuid()).optional(),
 });
 export type AgregarItemInput = z.infer<typeof agregarItemSchema>;
+
+// Un grupo reutilizable de variantes/adicionales (ej. "Sabores de helado",
+// "Adicionales de queso") con sus opciones — se guarda completo (reemplaza)
+// al editar, igual que la receta de ingredientes de un producto.
+export const grupoOpcionSchema = z.object({
+  nombre: z.string().trim().min(2).max(100),
+  tipo: z.enum(["variante", "adicional"]),
+  opciones: z
+    .array(
+      z.object({
+        nombre: z.string().trim().min(1).max(100),
+        // 0 es lo normal en una "variante" (no cambia el precio); en una
+        // "adicional" lleva el recargo real.
+        precioExtra: z.number().nonnegative().default(0),
+      }),
+    )
+    .min(1, "Agrega al menos una opción"),
+});
+export type GrupoOpcionInput = z.infer<typeof grupoOpcionSchema>;
+
+// Qué grupos (ya existentes en el catálogo) aplican a un producto — se
+// guarda completo (reemplaza), igual que la receta de ingredientes.
+export const asignarGruposProductoSchema = z.object({
+  grupoIds: z.array(z.string().uuid()),
+});
+export type AsignarGruposProductoInput = z.infer<typeof asignarGruposProductoSchema>;
 
 // El mesero arma todo el pedido antes de crear nada: mesa + productos se envían
 // juntos, y recién ahí se crea la orden con sus ítems (una sola transacción).

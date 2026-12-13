@@ -3,6 +3,21 @@ import * as conSentidoRepo from "../con_sentido/con_sentido.repository";
 
 type Executor = Pool | PoolClient;
 
+/** Variantes/adicionales elegidos para un ítem de orden, ya "congelados"
+ *  (ver orden_item_opciones) — requiere que la query tenga `orden_items`
+ *  aliasado como `oi`. Reutilizado por las consultas que Cocina y el mesero
+ *  leen para ver el detalle de cada ítem (spec 2026-12-13). */
+const SUBQUERY_OPCIONES_ELEGIDAS = `
+            (SELECT COALESCE(
+                CAST(CONCAT('[', GROUP_CONCAT(JSON_OBJECT(
+                  'grupoNombre', oio.grupo_nombre, 'opcionNombre', oio.opcion_nombre,
+                  'tipo', oio.tipo, 'precioExtra', oio.precio_extra
+                ) SEPARATOR ','), ']') AS JSON),
+                JSON_ARRAY()
+              )
+               FROM orden_item_opciones oio WHERE oio.orden_item_id = oi.id
+            )`;
+
 export async function listMesas() {
   const result = await pool.query(
     `SELECT id, zona_id, numero, piso, capacidad, estado, pos_x, pos_y, ancho, alto, activo, administrativa, es_taller
@@ -431,6 +446,29 @@ export async function crearOrden(
 export async function listProductosMigao() {
   const result = await pool.query(
     `SELECT p.id, p.nombre, p.precio, p.categoria_id, p.descripcion, p.es_para_llevar, cp.nombre AS categoria_nombre,
+            -- Grupos de variantes/adicionales asignados a este producto, con
+            -- sus opciones vigentes — el mesero elige entre esto al agregarlo
+            -- a la orden (ver SelectorProductoModal.tsx, spec 2026-12-13).
+            (SELECT COALESCE(
+                CAST(CONCAT('[', GROUP_CONCAT(JSON_OBJECT(
+                  'id', g.id, 'nombre', g.nombre, 'tipo', g.tipo,
+                  'opciones', (
+                    SELECT COALESCE(
+                      CAST(CONCAT('[', GROUP_CONCAT(
+                        JSON_OBJECT('id', o.id, 'nombre', o.nombre, 'precioExtra', o.precio_extra)
+                        ORDER BY o.orden ASC SEPARATOR ','
+                      ), ']') AS JSON),
+                      JSON_ARRAY()
+                    )
+                      FROM opciones_grupo o WHERE o.grupo_id = g.id AND o.activo = true
+                  )
+                ) ORDER BY pgo.orden ASC SEPARATOR ','), ']') AS JSON),
+                JSON_ARRAY()
+              )
+               FROM producto_grupos_opciones pgo
+               JOIN grupos_opciones g ON g.id = pgo.grupo_id AND g.activo = true
+              WHERE pgo.producto_id = p.id
+            ) AS grupos_opciones,
             EXISTS (
               SELECT 1 FROM migao_producto_ingredientes pi
                 JOIN migao_inventario_productos ip ON ip.id = pi.inventario_producto_id
@@ -549,6 +587,137 @@ export async function listProductosMigaoAdmin() {
   return result.rows;
 }
 
+/** Catálogo completo de grupos de variantes/adicionales, reutilizable entre
+ *  productos (ej. "Sabores de helado" se crea una vez y se asigna a todos
+ *  los postres que lo necesiten — spec 2026-12-13). */
+export async function listGruposOpciones() {
+  const result = await pool.query(
+    `SELECT g.id, g.nombre, g.tipo,
+            COALESCE(
+              CAST(CONCAT('[', GROUP_CONCAT(
+                CASE WHEN o.id IS NOT NULL THEN JSON_OBJECT('id', o.id, 'nombre', o.nombre, 'precioExtra', o.precio_extra) END
+                ORDER BY o.orden ASC SEPARATOR ','
+              ), ']') AS JSON),
+              JSON_ARRAY()
+            ) AS opciones
+       FROM grupos_opciones g
+       LEFT JOIN opciones_grupo o ON o.grupo_id = g.id AND o.activo = true
+      WHERE g.activo = true
+      GROUP BY g.id
+      ORDER BY g.nombre ASC`,
+  );
+  return result.rows;
+}
+
+export async function crearGrupoOpciones(
+  nombre: string,
+  tipo: string,
+  opciones: { nombre: string; precioExtra: number }[],
+) {
+  const grupoResult = await pool.query(
+    `INSERT INTO grupos_opciones (nombre, tipo) VALUES ($1, $2) RETURNING id, nombre, tipo`,
+    [nombre, tipo],
+  );
+  const grupo = grupoResult.rows[0];
+  const opcionesCreadas = [];
+  for (const [idx, o] of opciones.entries()) {
+    const opcionResult = await pool.query(
+      `INSERT INTO opciones_grupo (grupo_id, nombre, precio_extra, orden) VALUES ($1, $2, $3, $4)
+       RETURNING id, nombre, precio_extra`,
+      [grupo.id, o.nombre, o.precioExtra, idx],
+    );
+    opcionesCreadas.push(opcionResult.rows[0]);
+  }
+  return { ...grupo, opciones: opcionesCreadas };
+}
+
+/** Reemplaza nombre + opciones completas de un grupo — igual que la receta
+ *  de ingredientes de un producto, se guarda todo de una vez, no fila por
+ *  fila. El `tipo` no se puede cambiar después de creado (cambiarlo
+ *  convertiría adicionales con recargo ya cobrado en "variantes", o al
+ *  revés) — por eso no se recibe acá. */
+export async function actualizarGrupoOpciones(
+  grupoId: string,
+  nombre: string,
+  opciones: { nombre: string; precioExtra: number }[],
+) {
+  const result = await pool.query(
+    `UPDATE grupos_opciones SET nombre = $2 WHERE id = $1 RETURNING id, nombre, tipo`,
+    [grupoId, nombre],
+  );
+  if (!result.rowCount) return null;
+  await pool.query(`DELETE FROM opciones_grupo WHERE grupo_id = $1`, [grupoId]);
+  const opcionesCreadas = [];
+  for (const [idx, o] of opciones.entries()) {
+    const opcionResult = await pool.query(
+      `INSERT INTO opciones_grupo (grupo_id, nombre, precio_extra, orden) VALUES ($1, $2, $3, $4)
+       RETURNING id, nombre, precio_extra`,
+      [grupoId, o.nombre, o.precioExtra, idx],
+    );
+    opcionesCreadas.push(opcionResult.rows[0]);
+  }
+  return { ...result.rows[0], opciones: opcionesCreadas };
+}
+
+/** "Eliminar" un grupo del catálogo es desactivarlo, nunca borrarlo físico —
+ *  puede estar referenciado por productos y por pedidos ya hechos (ver
+ *  orden_item_opciones, que guarda su propia copia del nombre/precio y no
+ *  depende de que el grupo siga existiendo). */
+export async function desactivarGrupoOpciones(grupoId: string) {
+  await pool.query(`UPDATE grupos_opciones SET activo = false WHERE id = $1`, [grupoId]);
+}
+
+export async function listGruposDeProducto(productoId: string) {
+  const result = await pool.query(
+    `SELECT grupo_id FROM producto_grupos_opciones WHERE producto_id = $1 ORDER BY orden ASC`,
+    [productoId],
+  );
+  return result.rows.map((r) => r.grupo_id as string);
+}
+
+export async function reemplazarGruposDeProducto(client: PoolClient, productoId: string, grupoIds: string[]) {
+  await client.query(`DELETE FROM producto_grupos_opciones WHERE producto_id = $1`, [productoId]);
+  for (const [idx, grupoId] of grupoIds.entries()) {
+    await client.query(
+      `INSERT INTO producto_grupos_opciones (producto_id, grupo_id, orden) VALUES ($1, $2, $3)`,
+      [productoId, grupoId, idx],
+    );
+  }
+}
+
+/** Opciones reales (nombre, tipo y precio_extra VIGENTE) de los ids que
+ *  mandó el mesero al agregar un ítem — el service suma `precio_extra` desde
+ *  acá para calcular el recargo, nunca confía en un precio mandado por el
+ *  cliente (spec 2026-12-13). */
+export async function getOpcionesPorIds(ids: string[], executor: Executor = pool) {
+  if (ids.length === 0) return [];
+  const result = await executor.query(
+    `SELECT o.id, o.nombre AS opcion_nombre, o.precio_extra, g.nombre AS grupo_nombre, g.tipo
+       FROM opciones_grupo o
+       JOIN grupos_opciones g ON g.id = o.grupo_id
+      WHERE o.id IN ($1)`,
+    [ids],
+  );
+  return result.rows;
+}
+
+/** Guarda, ya "congeladas", las opciones elegidas para un ítem recién creado
+ *  (ver getOpcionesPorIds) — un cambio posterior al grupo/opción en el
+ *  catálogo no debe alterar lo que ya se pidió. */
+export async function insertarOpcionesDeItem(
+  executor: Executor,
+  ordenItemId: number,
+  opciones: { opcionId: string; grupoNombre: string; opcionNombre: string; tipo: string; precioExtra: number }[],
+) {
+  for (const o of opciones) {
+    await executor.query(
+      `INSERT INTO orden_item_opciones (orden_item_id, opcion_id, grupo_nombre, opcion_nombre, tipo, precio_extra)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [ordenItemId, o.opcionId, o.grupoNombre, o.opcionNombre, o.tipo, o.precioExtra],
+    );
+  }
+}
+
 export async function listCategoriasProducto() {
   const result = await pool.query(`SELECT id, nombre FROM categorias_producto ORDER BY nombre ASC`);
   return result.rows;
@@ -632,7 +801,8 @@ export async function listItemsCocina() {
             p.nombre AS producto_nombre, p.descripcion AS producto_descripcion,
             e.receta_id, p.emplatado_id, e.nombre AS emplatado_nombre, e.imagen_url AS emplatado_imagen_url, e.guia AS emplatado_guia,
             m.numero AS mesa_numero, m.piso AS mesa_piso,
-            u.nombre AS mesero_nombre
+            u.nombre AS mesero_nombre,
+            ${SUBQUERY_OPCIONES_ELEGIDAS} AS opciones_elegidas
        FROM orden_items oi
        JOIN productos p ON p.id = oi.producto_id
        JOIN ordenes o ON o.id = oi.orden_id
@@ -660,7 +830,8 @@ export async function listItemsDespachados() {
   const result = await pool.query(
     `SELECT oi.id, oi.orden_id, oi.cantidad, oi.estado, oi.listo_cocina, oi.created_at, oi.observaciones,
             p.nombre AS producto_nombre, m.numero AS mesa_numero, m.piso AS mesa_piso,
-            u.nombre AS mesero_nombre
+            u.nombre AS mesero_nombre,
+            ${SUBQUERY_OPCIONES_ELEGIDAS} AS opciones_elegidas
        FROM orden_items oi
        JOIN productos p ON p.id = oi.producto_id
        JOIN ordenes o ON o.id = oi.orden_id
@@ -785,7 +956,14 @@ export async function reducirCantidadItem(itemId: number, nuevaCantidad: number,
 /** Crea una fila NUEVA para la porción que se está cobrando ahora de un
  *  ítem con más cantidad de la que se paga (ver pagarItems) — copia
  *  producto/precio/estado/preparación tal cual del ítem original, solo con
- *  la cantidad que corresponde a este cobro. */
+ *  la cantidad que corresponde a este cobro.
+ *
+ *  NOTA: no copia las filas de orden_item_opciones del ítem original — el
+ *  cobro queda correcto igual (precio_unitario ya trae el recargo de
+ *  adicionales incluido), solo se pierde el detalle de qué variante/
+ *  adicional se eligió si alguien mira el historial de esta fila partida
+ *  específicamente. Simplificación a propósito: cocina ya vio el detalle
+ *  completo antes de que esto se parta (la división solo pasa al cobrar). */
 export async function duplicarItemParaPago(
   original: { orden_id: string; producto_id: string; precio_unitario: string; estado: string; listo_cocina: boolean; observaciones: string | null },
   cantidad: number,
@@ -906,7 +1084,8 @@ export async function actualizarNombreOrden(ordenId: string, nombre: string, exe
 
 export async function getItemsPorOrden(ordenId: string, executor: Executor = pool) {
   const result = await executor.query(
-    `SELECT oi.*, p.nombre AS producto_nombre, p.es_para_llevar
+    `SELECT oi.*, p.nombre AS producto_nombre, p.es_para_llevar,
+            ${SUBQUERY_OPCIONES_ELEGIDAS} AS opciones_elegidas
        FROM orden_items oi
        JOIN productos p ON p.id = oi.producto_id
       WHERE oi.orden_id = $1

@@ -7,6 +7,7 @@ import * as conSentidoService from "../con_sentido/con_sentido.service";
 import { vincularCarritoTiendaSchema } from "../con_sentido/con_sentido.schema";
 import {
   agregarItemSchema,
+  asignarGruposProductoSchema,
   cambiarMesaSchema,
   editarNombreOrdenSchema,
   cerrarOrdenSchema,
@@ -19,6 +20,7 @@ import {
   editarItemSchema,
   editarMesaSchema,
   editarProductoSchema,
+  grupoOpcionSchema,
   iniciarCobroSchema,
   marcarCotizacionFacturadaSchema,
   pagarItemsSchema,
@@ -219,6 +221,39 @@ export async function editarProductoController(req: Request, res: Response) {
   const data = editarProductoSchema.parse(req.body);
   const producto = await service.editarProducto(req.params.id, data);
   return ok(res, producto);
+}
+
+export async function listarGruposOpcionesController(_req: Request, res: Response) {
+  const grupos = await service.listarGruposOpciones();
+  return ok(res, grupos);
+}
+
+export async function crearGrupoOpcionesController(req: Request, res: Response) {
+  const data = grupoOpcionSchema.parse(req.body);
+  const grupo = await service.crearGrupoOpciones(data);
+  return created(res, grupo);
+}
+
+export async function editarGrupoOpcionesController(req: Request, res: Response) {
+  const data = grupoOpcionSchema.parse(req.body);
+  const grupo = await service.editarGrupoOpciones(req.params.id, data);
+  return ok(res, grupo);
+}
+
+export async function eliminarGrupoOpcionesController(req: Request, res: Response) {
+  await service.desactivarGrupoOpciones(req.params.id);
+  return ok(res, { eliminado: true });
+}
+
+export async function obtenerGruposDeProductoController(req: Request, res: Response) {
+  const grupoIds = await service.obtenerGruposDeProducto(req.params.id);
+  return ok(res, grupoIds);
+}
+
+export async function guardarGruposDeProductoController(req: Request, res: Response) {
+  const data = asignarGruposProductoSchema.parse(req.body);
+  await service.guardarGruposDeProducto(req.params.id, data);
+  return ok(res, { guardado: true });
 }
 
 export async function subirImagenProductoController(req: Request, res: Response) {

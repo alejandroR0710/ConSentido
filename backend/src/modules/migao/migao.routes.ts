@@ -27,21 +27,26 @@ import {
   crearCategoriaController,
   crearCotizacionController,
   crearMesaController,
+  crearGrupoOpcionesController,
   crearOrdenController,
   crearProductoController,
+  editarGrupoOpcionesController,
   editarItemController,
   editarCotizacionController,
   editarMesaController,
   editarProductoController,
   eliminarCotizacionController,
+  eliminarGrupoOpcionesController,
   eliminarMesaController,
   empezarPrepararController,
   entregarItemController,
+  guardarGruposDeProductoController,
   iniciarCobroController,
   listarCategoriasController,
   listarColaDeCocinaController,
   listarCotizacionesController,
   listarEntregasPropinasController,
+  listarGruposOpcionesController,
   listarHistorialAdministrativoController,
   listarHistorialCanceladoController,
   listarHistorialDespachadosController,
@@ -66,6 +71,7 @@ import {
   obtenerFacturaOrdenController,
   obtenerFacturaTiendaDeParteController,
   obtenerFacturaVentaController,
+  obtenerGruposDeProductoController,
   obtenerPropinasDeHoyController,
   obtenerResumenDiarioIngresosController,
   pagarItemsController,
@@ -151,6 +157,40 @@ migaoRouter.put(
   "/productos/:id/ingredientes",
   requirePermission("migao.productos.editar"),
   asyncHandler(guardarIngredientesProductoController),
+);
+// Catálogo reutilizable de grupos de variantes/adicionales (ej. "Sabores de
+// helado") — mismos permisos que el catálogo de productos (spec 2026-12-13).
+migaoRouter.get(
+  "/grupos-opciones",
+  requirePermission("migao.productos.ver"),
+  asyncHandler(listarGruposOpcionesController),
+);
+migaoRouter.post(
+  "/grupos-opciones",
+  requirePermission("migao.productos.crear"),
+  asyncHandler(crearGrupoOpcionesController),
+);
+migaoRouter.patch(
+  "/grupos-opciones/:id",
+  requirePermission("migao.productos.editar"),
+  asyncHandler(editarGrupoOpcionesController),
+);
+migaoRouter.delete(
+  "/grupos-opciones/:id",
+  requirePermission("migao.productos.editar"),
+  asyncHandler(eliminarGrupoOpcionesController),
+);
+// Qué grupos (ya existentes en el catálogo) aplican a un producto — igual
+// patrón que la receta de ingredientes (GET trae lo asignado, PUT reemplaza).
+migaoRouter.get(
+  "/productos/:id/grupos-opciones",
+  requirePermission("migao.productos.ver"),
+  asyncHandler(obtenerGruposDeProductoController),
+);
+migaoRouter.put(
+  "/productos/:id/grupos-opciones",
+  requirePermission("migao.productos.editar"),
+  asyncHandler(guardarGruposDeProductoController),
 );
 migaoRouter.get("/ordenes", requirePermission("migao.ordenes.ver"), asyncHandler(listarOrdenesAbiertasController));
 migaoRouter.post("/ordenes", requirePermission("migao.ordenes.crear"), asyncHandler(crearOrdenController));

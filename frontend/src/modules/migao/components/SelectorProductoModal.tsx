@@ -1,23 +1,47 @@
 import { useRef, useState } from "react";
 import { Modal } from "../../../shared/components/Modal";
 import { formatMoney } from "../../../shared/format/money";
-import type { Producto } from "../api";
+import type { GrupoOpciones, Producto } from "../api";
 
 interface SelectorProductoModalProps {
   productos: Producto[];
   onCerrar: () => void;
-  onSeleccionar: (producto: Producto, cantidad: number, observaciones?: string) => void;
+  onSeleccionar: (producto: Producto, cantidad: number, observaciones?: string, opcionesIds?: string[]) => void;
   agregandoId: string | null;
 }
 
 const DURACION_CONFIRMACION_MS = 900;
+
+// Una "variante" guarda como mucho 1 opción elegida (es un radio, no un
+// checkbox); una "adicional" puede guardar varias. Mismo Record para ambas
+// por simplicidad, la UI decide cómo tocarlo según `grupo.tipo`.
+type OpcionesPorGrupo = Record<string, string[]>;
+
+function faltaElegirVariante(grupos: GrupoOpciones[], opciones: OpcionesPorGrupo): boolean {
+  return grupos.some((g) => g.tipo === "variante" && (opciones[g.id] ?? []).length === 0);
+}
+
+function sumaRecargo(grupos: GrupoOpciones[], opciones: OpcionesPorGrupo): number {
+  let total = 0;
+  for (const g of grupos) {
+    for (const opcionId of opciones[g.id] ?? []) {
+      const opcion = g.opciones.find((o) => o.id === opcionId);
+      if (opcion) total += Number(opcion.precioExtra);
+    }
+  }
+  return total;
+}
 
 /**
  * Buscador de menú: tocar un producto abre un selector de cantidad en línea
  * (-/+  y "Agregar") en esa misma fila, para no tener que tocar N veces el
  * mismo producto cuando el mesero necesita más de 1 unidad. El checkbox de
  * observaciones es opcional y arranca destildado para no frenar el flujo
- * rápido cuando el pedido no necesita ninguna nota.
+ * rápido cuando el pedido no necesita ninguna nota. Si el producto tiene
+ * grupos de variantes/adicionales asignados (spec 2026-12-13), aparecen
+ * justo encima: la variante es obligatoria (hay que elegir una, es la
+ * versión del producto que se va a servir), la adicional es opcional y
+ * puede marcarse más de una.
  */
 export function SelectorProductoModal({ productos, onCerrar, onSeleccionar, agregandoId }: SelectorProductoModalProps) {
   const [busqueda, setBusqueda] = useState("");
@@ -27,6 +51,7 @@ export function SelectorProductoModal({ productos, onCerrar, onSeleccionar, agre
     cantidad: number;
     conObservacion: boolean;
     observacion: string;
+    opciones: OpcionesPorGrupo;
   } | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputBusquedaRef = useRef<HTMLInputElement | null>(null);
@@ -35,15 +60,32 @@ export function SelectorProductoModal({ productos, onCerrar, onSeleccionar, agre
 
   function abrirCantidad(p: Producto) {
     setEligiendo((actual) =>
-      actual?.producto.id === p.id ? null : { producto: p, cantidad: 1, conObservacion: false, observacion: "" },
+      actual?.producto.id === p.id
+        ? null
+        : { producto: p, cantidad: 1, conObservacion: false, observacion: "", opciones: {} },
     );
+  }
+
+  function elegirVariante(grupoId: string, opcionId: string) {
+    setEligiendo((actual) => (actual ? { ...actual, opciones: { ...actual.opciones, [grupoId]: [opcionId] } } : actual));
+  }
+
+  function alternarAdicional(grupoId: string, opcionId: string) {
+    setEligiendo((actual) => {
+      if (!actual) return actual;
+      const actuales = actual.opciones[grupoId] ?? [];
+      const nuevas = actuales.includes(opcionId) ? actuales.filter((id) => id !== opcionId) : [...actuales, opcionId];
+      return { ...actual, opciones: { ...actual.opciones, [grupoId]: nuevas } };
+    });
   }
 
   function confirmar() {
     if (!eligiendo) return;
-    const { producto, cantidad, conObservacion, observacion } = eligiendo;
+    const { producto, cantidad, conObservacion, observacion, opciones } = eligiendo;
+    if (faltaElegirVariante(producto.grupos_opciones, opciones)) return;
     const observacionFinal = conObservacion ? observacion.trim() : "";
-    onSeleccionar(producto, cantidad, observacionFinal || undefined);
+    const opcionesIds = Object.values(opciones).flat();
+    onSeleccionar(producto, cantidad, observacionFinal || undefined, opcionesIds.length > 0 ? opcionesIds : undefined);
     setEligiendo(null);
     setBusqueda("");
     // `autoFocus` solo actúa al montar el input, no en cada re-render — como el
@@ -119,6 +161,38 @@ export function SelectorProductoModal({ productos, onCerrar, onSeleccionar, agre
                           ))}
                         </div>
                       )}
+
+                      {p.grupos_opciones.map((g) => (
+                        <div key={g.id} className="flex flex-col gap-1">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-brand-green-700 dark:text-brand-vanilla">
+                            {g.nombre} {g.tipo === "variante" && <span className="text-red-600">*</span>}
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {g.opciones.map((o) => {
+                              const seleccionada = (eligiendo.opciones[g.id] ?? []).includes(o.id);
+                              const precioExtra = Number(o.precioExtra);
+                              return (
+                                <button
+                                  key={o.id}
+                                  type="button"
+                                  onClick={() =>
+                                    g.tipo === "variante" ? elegirVariante(g.id, o.id) : alternarAdicional(g.id, o.id)
+                                  }
+                                  className={`rounded-full border px-3 py-1.5 text-xs font-medium ${
+                                    seleccionada
+                                      ? "border-brand-green-700 bg-brand-green-700 text-brand-vanilla"
+                                      : "border-brand-vanilla-dark bg-brand-vanilla text-brand-ink dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
+                                  }`}
+                                >
+                                  {o.nombre}
+                                  {precioExtra > 0 && ` (+${formatMoney(precioExtra)})`}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
@@ -140,14 +214,17 @@ export function SelectorProductoModal({ productos, onCerrar, onSeleccionar, agre
                         <button
                           type="button"
                           onClick={confirmar}
-                          disabled={agregandoId === p.id}
+                          disabled={agregandoId === p.id || faltaElegirVariante(p.grupos_opciones, eligiendo.opciones)}
                           className="ml-auto flex-1 rounded-md bg-brand-green-700 px-3 py-2.5 text-sm font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
                         >
                           {agregandoId === p.id
                             ? "Agregando..."
-                            : `Agregar · ${formatMoney(Number(p.precio) * eligiendo.cantidad)}`}
+                            : `Agregar · ${formatMoney((Number(p.precio) + sumaRecargo(p.grupos_opciones, eligiendo.opciones)) * eligiendo.cantidad)}`}
                         </button>
                       </div>
+                      {faltaElegirVariante(p.grupos_opciones, eligiendo.opciones) && (
+                        <p className="text-xs text-red-600">Elige una opción de cada variante antes de agregar.</p>
+                      )}
 
                       <label className="flex items-center gap-2 text-sm text-brand-ink dark:text-brand-vanilla">
                         <input

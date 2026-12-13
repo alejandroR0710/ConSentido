@@ -23,6 +23,34 @@ function formatearHora(fechaIso: string) {
   return new Date(fechaIso).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
 }
 
+/** Nombres legibles de las variantes/adicionales elegidos en el borrador
+ *  (antes de crear la orden todavía no hay fila en orden_item_opciones, solo
+ *  los ids — se resuelven contra los grupos del producto para mostrarlos). */
+function resolverNombresOpciones(producto: Producto, opcionesIds?: string[]): string[] {
+  if (!opcionesIds || opcionesIds.length === 0) return [];
+  const nombres: string[] = [];
+  for (const g of producto.grupos_opciones) {
+    for (const o of g.opciones) {
+      if (opcionesIds.includes(o.id)) nombres.push(g.tipo === "adicional" ? `+ ${o.nombre}` : o.nombre);
+    }
+  }
+  return nombres;
+}
+
+/** Precio unitario real del borrador: base del producto + recargo de las
+ *  adicionales elegidas (las variantes normalmente quedan en 0) — mismo
+ *  cálculo que hace el servidor al crear la orden. */
+function precioConOpciones(producto: Producto, opcionesIds?: string[]): number {
+  let total = Number(producto.precio);
+  if (!opcionesIds) return total;
+  for (const g of producto.grupos_opciones) {
+    for (const o of g.opciones) {
+      if (opcionesIds.includes(o.id)) total += Number(o.precioExtra);
+    }
+  }
+  return total;
+}
+
 const POLL_MS = 5000;
 // El menú cambia poco (un producto nuevo cada tanto) comparado con el estado de
 // las órdenes: refrescarlo cada POLL_MS sería desperdiciar peticiones, pero sin
@@ -34,6 +62,7 @@ interface ItemBorrador {
   producto: Producto;
   cantidad: number;
   observaciones?: string;
+  opcionesIds?: string[];
 }
 
 type Vista = "lista" | "detalle" | "nueva";
@@ -226,8 +255,12 @@ export function MeseroPage() {
         borradorItems.map((i) => ({
           productoId: i.producto.id,
           cantidad: i.cantidad,
+          // Solo el precio BASE del producto — el servidor suma el recargo de
+          // las adicionales elegidas desde la base de datos (opcionesIds),
+          // nunca confía en un total ya sumado que mande el cliente.
           precioUnitario: Number(i.producto.precio),
           observaciones: i.observaciones,
+          opcionesIds: i.opcionesIds,
         })),
         personas,
         borradorPiso,
@@ -257,28 +290,30 @@ export function MeseroPage() {
     await cargarDetalle(ordenId);
   }
 
-  function manejarSeleccionProducto(producto: Producto, cantidad: number, observaciones?: string) {
+  function manejarSeleccionProducto(producto: Producto, cantidad: number, observaciones?: string, opcionesIds?: string[]) {
     if (vista === "nueva") {
       setBorradorItems((actual) => {
         // Solo se suma a una línea existente si ninguna de las dos tiene
-        // observación: "limonada" y "limonada sin azúcar" son pedidos distintos,
-        // no se pueden fusionar en una sola cantidad sin perder la nota.
-        const idx = !observaciones
-          ? actual.findIndex((i) => i.producto.id === producto.id && !i.observaciones)
+        // observación NI variantes/adicionales elegidos: "limonada" y
+        // "limonada sin azúcar" (o "waffle con chocolate" y "waffle con
+        // vainilla") son pedidos distintos, no se pueden fusionar en una
+        // sola cantidad sin perder la personalización.
+        const idx = !observaciones && !opcionesIds
+          ? actual.findIndex((i) => i.producto.id === producto.id && !i.observaciones && !i.opcionesIds)
           : -1;
         if (idx >= 0) {
           const copia = [...actual];
           copia[idx] = { ...copia[idx], cantidad: copia[idx].cantidad + cantidad };
           return copia;
         }
-        return [...actual, { producto, cantidad, observaciones }];
+        return [...actual, { producto, cantidad, observaciones, opcionesIds }];
       });
       return;
     }
-    agregarProducto(producto, cantidad, observaciones);
+    agregarProducto(producto, cantidad, observaciones, opcionesIds);
   }
 
-  async function agregarProducto(producto: Producto, cantidad: number, observaciones?: string) {
+  async function agregarProducto(producto: Producto, cantidad: number, observaciones?: string, opcionesIds?: string[]) {
     if (!ordenSeleccionadaId) return;
     setAgregandoId(producto.id);
     setError(null);
@@ -289,6 +324,7 @@ export function MeseroPage() {
         cantidad,
         Number(producto.precio),
         observaciones,
+        opcionesIds,
       );
       setAlertaInventario(item.alertasInventario.length > 0 ? item.alertasInventario.join(" ") : null);
       await cargarDetalle(ordenSeleccionadaId);
@@ -333,7 +369,7 @@ export function MeseroPage() {
     }
   }
 
-  const totalBorrador = borradorItems.reduce((acc, i) => acc + i.cantidad * Number(i.producto.precio), 0);
+  const totalBorrador = borradorItems.reduce((acc, i) => acc + i.cantidad * precioConOpciones(i.producto, i.opcionesIds), 0);
   const ordenActual = ordenes.find((o) => o.id === ordenSeleccionadaId);
   // Fix 2 (revisión final): la vista "lista" (la de por defecto) todavía no
   // filtraba la mesa de un taller — solo "plano" y la lista de destino de
@@ -554,6 +590,11 @@ export function MeseroPage() {
                     <span className="font-medium text-brand-ink dark:text-brand-vanilla">
                       {i.cantidad}× {i.producto.nombre}
                     </span>
+                    {resolverNombresOpciones(i.producto, i.opcionesIds).length > 0 && (
+                      <div className="text-xs text-brand-green-700 dark:text-brand-vanilla/80">
+                        {resolverNombresOpciones(i.producto, i.opcionesIds).join(" · ")}
+                      </div>
+                    )}
                     {i.observaciones && (
                       <div className="text-xs italic text-brand-ink/60 dark:text-brand-vanilla/60">
                         {i.observaciones}
@@ -562,7 +603,7 @@ export function MeseroPage() {
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">
-                      {formatMoney(i.cantidad * Number(i.producto.precio))}
+                      {formatMoney(i.cantidad * precioConOpciones(i.producto, i.opcionesIds))}
                     </span>
                     <button onClick={() => quitarDelBorrador(idx)} className="text-xs text-red-600 hover:underline">
                       Quitar
@@ -645,6 +686,13 @@ export function MeseroPage() {
                   <div className="text-base font-semibold text-brand-ink dark:text-brand-vanilla">
                     {formatCantidad(item.cantidad)}× {item.producto_nombre}
                   </div>
+                  {item.opciones_elegidas.length > 0 && (
+                    <div className="mb-1 text-xs text-brand-green-700 dark:text-brand-vanilla/80">
+                      {item.opciones_elegidas
+                        .map((o) => (o.tipo === "adicional" ? `+ ${o.opcionNombre}` : o.opcionNombre))
+                        .join(" · ")}
+                    </div>
+                  )}
                   {item.observaciones && (
                     <div className="mb-1 text-xs italic text-brand-ink/60 dark:text-brand-vanilla/60">
                       {item.observaciones}

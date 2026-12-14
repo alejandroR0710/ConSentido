@@ -167,7 +167,10 @@ export function SelectorProductoModal({ productos, onCerrar, onSeleccionar, agre
                           <span className="text-xs font-semibold uppercase tracking-wide text-brand-green-700 dark:text-brand-vanilla">
                             {g.nombre} {g.tipo === "variante" && <span className="text-red-600">*</span>}
                           </span>
-                          <div className="flex flex-wrap gap-1.5">
+                          {/* Una fila por opción (no chips en línea) — en el
+                              celular del mesero, botones pegados uno al lado
+                              del otro son fáciles de tocar por error. */}
+                          <div className="flex flex-col gap-1.5">
                             {g.opciones.map((o) => {
                               const seleccionada = (eligiendo.opciones[g.id] ?? []).includes(o.id);
                               const precioExtra = Number(o.precioExtra);
@@ -178,14 +181,17 @@ export function SelectorProductoModal({ productos, onCerrar, onSeleccionar, agre
                                   onClick={() =>
                                     g.tipo === "variante" ? elegirVariante(g.id, o.id) : alternarAdicional(g.id, o.id)
                                   }
-                                  className={`rounded-full border px-3 py-1.5 text-xs font-medium ${
+                                  className={`flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2.5 text-sm font-medium ${
                                     seleccionada
                                       ? "border-brand-green-700 bg-brand-green-700 text-brand-vanilla"
                                       : "border-brand-vanilla-dark bg-brand-vanilla text-brand-ink dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
                                   }`}
                                 >
-                                  {o.nombre}
-                                  {precioExtra > 0 && ` (+${formatMoney(precioExtra)})`}
+                                  <span>
+                                    {o.nombre}
+                                    {precioExtra > 0 && ` (+${formatMoney(precioExtra)})`}
+                                  </span>
+                                  {seleccionada && <span>✓</span>}
                                 </button>
                               );
                             })}

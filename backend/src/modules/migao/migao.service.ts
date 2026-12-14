@@ -366,7 +366,7 @@ export async function crearGrupoOpciones(input: GrupoOpcionInput) {
 }
 
 export async function editarGrupoOpciones(id: string, input: GrupoOpcionInput) {
-  const grupo = await repo.actualizarGrupoOpciones(id, input.nombre, input.opciones);
+  const grupo = await repo.actualizarGrupoOpciones(id, input.nombre, input.tipo, input.opciones);
   if (!grupo) throw Errors.notFound("Grupo no encontrado");
   return grupo;
 }

@@ -631,19 +631,21 @@ export async function crearGrupoOpciones(
   return { ...grupo, opciones: opcionesCreadas };
 }
 
-/** Reemplaza nombre + opciones completas de un grupo — igual que la receta
- *  de ingredientes de un producto, se guarda todo de una vez, no fila por
- *  fila. El `tipo` no se puede cambiar después de creado (cambiarlo
- *  convertiría adicionales con recargo ya cobrado en "variantes", o al
- *  revés) — por eso no se recibe acá. */
+/** Reemplaza nombre + tipo + opciones completas de un grupo — igual que la
+ *  receta de ingredientes de un producto, se guarda todo de una vez, no fila
+ *  por fila. Cambiar el `tipo` no afecta pedidos ya hechos: cada opción
+ *  elegida en una orden guarda su propio `tipo` como copia en
+ *  orden_item_opciones al momento de agregarse (ver resolverOpcionesElegidas
+ *  en migao.service.ts), no depende de una consulta en vivo a este grupo. */
 export async function actualizarGrupoOpciones(
   grupoId: string,
   nombre: string,
+  tipo: string,
   opciones: { nombre: string; precioExtra: number }[],
 ) {
   const result = await pool.query(
-    `UPDATE grupos_opciones SET nombre = $2 WHERE id = $1 RETURNING id, nombre, tipo`,
-    [grupoId, nombre],
+    `UPDATE grupos_opciones SET nombre = $2, tipo = $3 WHERE id = $1 RETURNING id, nombre, tipo`,
+    [grupoId, nombre, tipo],
   );
   if (!result.rowCount) return null;
   await pool.query(`DELETE FROM opciones_grupo WHERE grupo_id = $1`, [grupoId]);

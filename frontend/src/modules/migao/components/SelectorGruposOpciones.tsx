@@ -153,22 +153,23 @@ export function SelectorGruposOpciones({ catalogo, value, onChange, onCrearGrupo
             placeholder='Nombre del grupo, ej. "Sabores de helado"'
             className="mb-2 w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-1.5 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
           />
-          {/* El tipo no se puede cambiar al editar un grupo ya existente —
-              ver el comentario en migao.repository.ts::actualizarGrupoOpciones. */}
           <div className="mb-2 flex gap-3 text-sm">
             <label className="flex items-center gap-1.5">
               <input
                 type="radio"
-                disabled={!!editandoId}
                 checked={form.tipo === "variante"}
-                onChange={() => setForm((f) => ({ ...f, tipo: "variante" }))}
+                onChange={() =>
+                  // Al pasar a variante se limpia el precio de las opciones —
+                  // si no, el servidor seguiría sumando un recargo aunque la
+                  // etiqueta ya diga "sin costo extra".
+                  setForm((f) => ({ ...f, tipo: "variante", opciones: f.opciones.map((o) => ({ ...o, precioExtra: 0 })) }))
+                }
               />
               Variante (sin costo extra)
             </label>
             <label className="flex items-center gap-1.5">
               <input
                 type="radio"
-                disabled={!!editandoId}
                 checked={form.tipo === "adicional"}
                 onChange={() => setForm((f) => ({ ...f, tipo: "adicional" }))}
               />

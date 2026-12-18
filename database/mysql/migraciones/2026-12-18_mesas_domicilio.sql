@@ -5,16 +5,28 @@
 -- sigue viendo igual que siempre) hasta que Caja confirme la entrega del
 -- pedido con una acción aparte, recién ahí se cierran de verdad.
 --
--- Correr UNA vez en phpMyAdmin (base de datos del sistema → pestaña SQL).
--- El ALTER ADD COLUMN no es re-ejecutable (ya existiría la columna); el
--- ALTER del CHECK de ordenes.estado sí lo es (se busca por catálogo, igual
--- que 2026-12-03_talleres_cancelar_reserva.sql).
+-- Correr en phpMyAdmin (base de datos del sistema → pestaña SQL). Es
+-- re-ejecutable completo: tanto el ADD COLUMN como el ALTER del CHECK de
+-- ordenes.estado se buscan por catálogo antes de aplicarse (igual que
+-- 2026-12-03_talleres_cancelar_reserva.sql) — correrlo de nuevo no falla
+-- aunque la columna ya exista de un intento anterior.
 --
 -- Sintaxis MySQL directa (no Postgres): este archivo se ejecuta tal cual en
 -- MySQL, no pasa por la capa de traducción de pool.ts.
 -- ============================================================================
 
-ALTER TABLE mesas ADD COLUMN es_domicilio BOOLEAN NOT NULL DEFAULT FALSE;
+SET @existe_col_es_domicilio := (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mesas' AND COLUMN_NAME = 'es_domicilio'
+);
+SET @sql_col := IF(
+  @existe_col_es_domicilio = 0,
+  'ALTER TABLE mesas ADD COLUMN es_domicilio BOOLEAN NOT NULL DEFAULT FALSE',
+  'SELECT 1'
+);
+PREPARE stmt_col FROM @sql_col;
+EXECUTE stmt_col;
+DEALLOCATE PREPARE stmt_col;
 
 -- ordenes tiene un único CHECK inline de estado: se filtra por CHECK_CLAUSE
 -- con 'abierta' (lo tienen todos los estados existentes) y sin

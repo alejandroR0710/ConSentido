@@ -274,6 +274,11 @@ export async function cerrarOrdenController(req: Request, res: Response) {
   return ok(res, resultado);
 }
 
+export async function confirmarEntregaDomicilioController(req: Request, res: Response) {
+  const resultado = await service.confirmarEntregaDomicilio(req.params.id);
+  return ok(res, resultado);
+}
+
 export async function pagarItemsController(req: Request, res: Response) {
   const data = pagarItemsSchema.parse(req.body);
   const resultado = await service.pagarItems(req.params.id, data, req.auth!.usuarioId);

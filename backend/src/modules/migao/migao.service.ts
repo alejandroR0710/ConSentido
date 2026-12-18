@@ -1286,17 +1286,30 @@ export async function cerrarOrden(ordenId: string, input: CerrarOrdenInput, usua
       }
     }
 
-    await repo.cerrarOrdenEstado(client, ordenId);
+    const estadoFinal = await repo.cerrarOrdenEstado(client, ordenId);
 
     await client.query("COMMIT");
     notificarAlertasInventario(alertasInventario);
-    return { orden: { ...orden, estado: "cerrada" }, venta, total, alertasInventario };
+    return { orden: { ...orden, estado: estadoFinal }, venta, total, alertasInventario };
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;
   } finally {
     client.release();
   }
+}
+
+/**
+ * Cierra de verdad un pedido de domicilio que ya quedó pagado ('pendiente_entrega')
+ * — ver cerrarOrdenEstado en el repositorio, que es donde una mesa `es_domicilio`
+ * entra a ese estado en vez de 'cerrada' directo. Mismo permiso que cerrar
+ * cualquier cuenta ('migao.ordenes.cerrar'): es la misma persona de Caja quien
+ * ya cobró y ahora confirma que el pedido salió/llegó.
+ */
+export async function confirmarEntregaDomicilio(ordenId: string) {
+  const ok = await repo.confirmarEntregaDomicilio(ordenId);
+  if (!ok) throw Errors.conflict("Esta orden no está pendiente de confirmación de entrega");
+  return { ordenId, estado: "cerrada" as const };
 }
 
 /**
@@ -1489,6 +1502,7 @@ export async function pagarItems(ordenId: string, input: PagarItemsInput, usuari
     const todosLosItems = await repo.getItemsPorOrden(ordenId, client);
     const quedaPendiente = todosLosItems.some((i) => i.estado !== "cancelado" && !i.venta_id);
     let alertasInventario: string[] = [];
+    let estadoFinal: "cerrada" | "pendiente_entrega" | null = null;
     if (!quedaPendiente) {
       // Rescate de consumo: acá también puede haber ítems de un pago suelto
       // anterior que se quedaron sin llegar a "listo" — ver
@@ -1500,14 +1514,20 @@ export async function pagarItems(ordenId: string, input: PagarItemsInput, usuari
         todosLosItems.filter((i) => i.estado !== "cancelado"),
         usuarioId,
       );
-      await repo.cerrarOrdenEstado(client, ordenId);
+      estadoFinal = await repo.cerrarOrdenEstado(client, ordenId);
     } else if (orden.estado === "abierta") {
       await client.query(`UPDATE ordenes SET estado = 'pagando' WHERE id = $1`, [ordenId]);
     }
 
     await client.query("COMMIT");
     notificarAlertasInventario(alertasInventario);
-    return { venta, total, ordenCerrada: !quedaPendiente, alertasInventario };
+    return {
+      venta,
+      total,
+      ordenCerrada: estadoFinal === "cerrada",
+      pendienteEntrega: estadoFinal === "pendiente_entrega",
+      alertasInventario,
+    };
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;

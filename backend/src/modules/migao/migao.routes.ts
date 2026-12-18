@@ -24,6 +24,7 @@ import {
   editarNombreOrdenController,
   cancelarOrdenController,
   cerrarOrdenController,
+  confirmarEntregaDomicilioController,
   crearCategoriaController,
   crearCotizacionController,
   crearMesaController,
@@ -326,6 +327,14 @@ migaoRouter.post(
   "/ordenes/:id/cerrar",
   requirePermission("migao.ordenes.cerrar"),
   asyncHandler(cerrarOrdenController),
+);
+// Mesa de domicilio ya cobrada (estado 'pendiente_entrega', ver
+// cerrarOrdenEstado en el repositorio): Caja confirma que el pedido ya se
+// entregó, recién ahí cierra de verdad. Mismo permiso que cerrar la cuenta.
+migaoRouter.post(
+  "/ordenes/:id/confirmar-entrega",
+  requirePermission("migao.ordenes.cerrar"),
+  asyncHandler(confirmarEntregaDomicilioController),
 );
 // Motor nuevo de pagos parciales / cuenta dividida por igual — mismo permiso
 // que cerrar la cuenta normal, ya que también involucra cobrar plata real.

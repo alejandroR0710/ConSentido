@@ -48,6 +48,10 @@ export interface Mesa {
   // el plano normal de Migao (ver filtro en MeseroPage/EditorMesasPage); su
   // flujo real vive en el módulo `talleres`, no acá.
   es_taller: boolean;
+  // Un pedido de esta mesa, al cobrarse por completo, no cierra de una —
+  // queda "pendiente_entrega" (Cocina lo sigue viendo igual) hasta que Caja
+  // confirme la entrega aparte (ver confirmarEntregaDomicilio en api.ts).
+  es_domicilio: boolean;
 }
 
 export interface OrdenHistorialResumen extends OrdenResumen {
@@ -443,6 +447,9 @@ export interface PagarItemsResultado {
   venta: { id: string };
   total: number;
   ordenCerrada: boolean;
+  // Mesa de domicilio: con esto ya no queda nada por cobrar, pero la mesa
+  // sigue ocupada hasta que Caja confirme la entrega (ver confirmarEntregaDomicilio).
+  pendienteEntrega: boolean;
   alertasInventario: string[];
 }
 
@@ -743,6 +750,10 @@ export const migaoApi = {
   obtenerResumenDiarioIngresos: () =>
     apiFetch<ResumenDiarioIngreso[]>("/migao/ordenes/historial-resumen-diario"),
   obtenerDetalle: (ordenId: string) => apiFetch<OrdenDetalle>(`/migao/ordenes/${ordenId}`),
+  // Mesa de domicilio ya cobrada (orden en "pendiente_entrega"): Caja confirma
+  // que el pedido se entregó, recién ahí cierra de verdad y libera la mesa.
+  confirmarEntregaDomicilio: (ordenId: string) =>
+    apiFetch<{ ordenId: string; estado: string }>(`/migao/ordenes/${ordenId}/confirmar-entrega`, { method: "POST" }),
   cerrarOrden: (ordenId: string, pago: PagoInput, descuentoPorcentaje?: number, propina?: PropinaInput) =>
     apiFetch<{ orden: unknown; venta: unknown; total: number; alertasInventario: string[] }>(
       `/migao/ordenes/${ordenId}/cerrar`,
@@ -1052,12 +1063,30 @@ export const migaoApi = {
   // listarMesas(); crear/mover/editar/eliminar es exclusivo del editor
   // (Root/Super Root, migao.mesas.administrar).
   listarMesas: () => apiFetch<Mesa[]>("/migao/mesas"),
-  crearMesa: (input: { numero: string; piso: number; capacidad: number; posX: number; posY: number; ancho: number; alto: number; administrativa?: boolean }) =>
-    apiFetch<Mesa>("/migao/mesas", { method: "POST", body: input }),
+  crearMesa: (input: {
+    numero: string;
+    piso: number;
+    capacidad: number;
+    posX: number;
+    posY: number;
+    ancho: number;
+    alto: number;
+    administrativa?: boolean;
+    esDomicilio?: boolean;
+  }) => apiFetch<Mesa>("/migao/mesas", { method: "POST", body: input }),
   moverMesa: (id: number, input: { posX: number; posY: number; ancho: number; alto: number }) =>
     apiFetch<Mesa>(`/migao/mesas/${id}/posicion`, { method: "PATCH", body: input }),
-  editarMesa: (id: number, input: { numero?: string; piso?: number; capacidad?: number; activo?: boolean; administrativa?: boolean }) =>
-    apiFetch<Mesa>(`/migao/mesas/${id}`, { method: "PATCH", body: input }),
+  editarMesa: (
+    id: number,
+    input: {
+      numero?: string;
+      piso?: number;
+      capacidad?: number;
+      activo?: boolean;
+      administrativa?: boolean;
+      esDomicilio?: boolean;
+    },
+  ) => apiFetch<Mesa>(`/migao/mesas/${id}`, { method: "PATCH", body: input }),
   eliminarMesa: (id: number) => apiFetch<{ eliminada: boolean }>(`/migao/mesas/${id}`, { method: "DELETE" }),
 
   // Factura imprimible de una orden ya cobrada — la primera vez que se pide

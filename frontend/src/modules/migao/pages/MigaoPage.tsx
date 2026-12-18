@@ -125,6 +125,9 @@ export function MigaoPage() {
   const [errorFactura, setErrorFactura] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [cobrando, setCobrando] = useState(false);
+  // Mesa de domicilio ya cobrada (orden en "pendiente_entrega"): acá no hay
+  // formulario de pago, solo este botón para confirmar que el pedido salió.
+  const [confirmandoEntrega, setConfirmandoEntrega] = useState(false);
   const [modalAbierto, setModalAbierto] = useState<"cancelar" | "para-llevar" | null>(null);
 
   // Editar/cancelar productos de la mesa — ya funciona aunque el cobro esté
@@ -559,7 +562,9 @@ export function MigaoPage() {
       setMensaje(
         (resultado.ordenCerrada
           ? `Productos cobrados. Total: ${formatMoney(resultado.total)} — la cuenta quedó cerrada.`
-          : `Productos cobrados. Total: ${formatMoney(resultado.total)} — la mesa sigue abierta.`) + sufijoAlertas,
+          : resultado.pendienteEntrega
+            ? `Productos cobrados. Total: ${formatMoney(resultado.total)} — falta confirmar la entrega del pedido.`
+            : `Productos cobrados. Total: ${formatMoney(resultado.total)} — la mesa sigue abierta.`) + sufijoAlertas,
       );
       setPreguntaFacturaOrdenId(ordenSeleccionadaId);
       if (resultado.ordenCerrada) {
@@ -659,6 +664,23 @@ export function MigaoPage() {
       setError(err instanceof ApiError ? err.message : "No se pudo cerrar la orden");
     } finally {
       setCobrando(false);
+    }
+  }
+
+  async function confirmarEntregaDomicilio() {
+    if (!ordenSeleccionadaId) return;
+    setConfirmandoEntrega(true);
+    setError(null);
+    try {
+      await migaoApi.confirmarEntregaDomicilio(ordenSeleccionadaId);
+      setMensaje("Entrega confirmada. La mesa quedó libre.");
+      setDetalle(null);
+      setOrdenSeleccionadaId(null);
+      await cargarOrdenes();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo confirmar la entrega");
+    } finally {
+      setConfirmandoEntrega(false);
     }
   }
 
@@ -1083,6 +1105,11 @@ export function MigaoPage() {
                           </div>
                         );
                       })()}
+                    {o.estado === "pendiente_entrega" && (
+                      <div className="mt-1 inline-block rounded-full bg-purple-600 px-2 py-0.5 text-xs font-bold text-white">
+                        Pendiente confirmación de entrega
+                      </div>
+                    )}
                     <div className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">
                       {o.mesero_nombre && <span>Mesero: {o.mesero_nombre} · </span>}
                       {o.cliente_nombre && <span>Cliente: {o.cliente_nombre} · </span>}
@@ -1137,6 +1164,39 @@ export function MigaoPage() {
 
           {!detalle ? (
             <p className="text-sm text-brand-ink/60">Cargando detalle...</p>
+          ) : detalle.orden.estado === "pendiente_entrega" ? (
+            // Mesa de domicilio ya cobrada: no hay nada más que pagar, solo
+            // falta que Caja confirme que el pedido salió/llegó para cerrar
+            // la mesa de verdad (ver cerrarOrdenEstado en el repositorio).
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-2">
+                {detalle.items.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-brand-vanilla-dark p-3 dark:border-brand-green-700"
+                  >
+                    <div className="flex-1 text-base font-medium text-brand-ink dark:text-brand-vanilla">
+                      {formatCantidad(item.cantidad)}× {item.producto_nombre}
+                    </div>
+                    <span className="text-base font-semibold text-brand-ink dark:text-brand-vanilla">
+                      {formatMoney(item.subtotal)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="rounded-md bg-purple-50 px-3 py-2 text-sm text-purple-700 dark:bg-purple-950/30 dark:text-purple-300">
+                Este pedido ya se cobró (total {formatMoney(detalle.total)}). Falta confirmar que se entregó para
+                cerrar la mesa.
+              </p>
+              {error && <p className="text-sm text-red-600">{error}</p>}
+              <button
+                onClick={confirmarEntregaDomicilio}
+                disabled={confirmandoEntrega}
+                className="w-full rounded-md bg-brand-green-700 px-3 py-3 text-base font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
+              >
+                {confirmandoEntrega ? "Confirmando..." : "Confirmar entrega de pedido"}
+              </button>
+            </div>
           ) : (
             <>
               <div className="flex flex-col gap-2">

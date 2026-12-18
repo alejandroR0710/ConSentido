@@ -5,7 +5,7 @@ import type { Mesa } from "../api";
 interface EditarMesaEditorModalProps {
   mesa: Mesa;
   onCerrar: () => void;
-  onGuardar: (input: { numero?: string; capacidad?: number; administrativa?: boolean }) => Promise<void>;
+  onGuardar: (input: { numero?: string; capacidad?: number; administrativa?: boolean; esDomicilio?: boolean }) => Promise<void>;
   onEliminar: () => Promise<void>;
   onCambiarActivo: (activo: boolean) => Promise<void>;
 }
@@ -18,6 +18,7 @@ export function EditarMesaEditorModal({ mesa, onCerrar, onGuardar, onEliminar, o
   const [numero, setNumero] = useState(mesa.numero);
   const [capacidad, setCapacidad] = useState(String(mesa.capacidad));
   const [administrativa, setAdministrativa] = useState(mesa.administrativa);
+  const [esDomicilio, setEsDomicilio] = useState(mesa.es_domicilio);
   const [guardando, setGuardando] = useState(false);
   const [eliminando, setEliminando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +29,7 @@ export function EditarMesaEditorModal({ mesa, onCerrar, onGuardar, onEliminar, o
     setGuardando(true);
     setError(null);
     try {
-      await onGuardar({ numero: numero.trim(), capacidad: Number(capacidad) || 4, administrativa });
+      await onGuardar({ numero: numero.trim(), capacidad: Number(capacidad) || 4, administrativa, esDomicilio });
       onCerrar();
     } catch {
       setError("No se pudo guardar la mesa (¿ya existe otra con ese número en esta área?)");
@@ -71,9 +72,14 @@ export function EditarMesaEditorModal({ mesa, onCerrar, onGuardar, onEliminar, o
         className="mb-4 w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-3 py-2 text-lg text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
       />
 
-      <label className="mb-4 flex items-center gap-2 text-sm text-brand-ink dark:text-brand-vanilla">
+      <label className="mb-2 flex items-center gap-2 text-sm text-brand-ink dark:text-brand-vanilla">
         <input type="checkbox" checked={administrativa} onChange={(e) => setAdministrativa(e.target.checked)} />
         Mesa administrativa (solo Root/Super Root pueden abrir o mover una cuenta hacia ella)
+      </label>
+
+      <label className="mb-4 flex items-center gap-2 text-sm text-brand-ink dark:text-brand-vanilla">
+        <input type="checkbox" checked={esDomicilio} onChange={(e) => setEsDomicilio(e.target.checked)} />
+        Mesa para domicilios (al cobrarse no se cierra sola — queda pendiente de confirmar la entrega)
       </label>
 
       {error && <p className="mb-3 text-sm text-red-600">{error}</p>}

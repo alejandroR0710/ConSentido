@@ -20,7 +20,7 @@ const SUBQUERY_OPCIONES_ELEGIDAS = `
 
 export async function listMesas() {
   const result = await pool.query(
-    `SELECT id, zona_id, numero, piso, capacidad, estado, pos_x, pos_y, ancho, alto, activo, administrativa, es_taller
+    `SELECT id, zona_id, numero, piso, capacidad, estado, pos_x, pos_y, ancho, alto, activo, administrativa, es_taller, es_domicilio
        FROM mesas ORDER BY piso ASC, numero ASC`,
   );
   return result.rows;
@@ -39,16 +39,27 @@ export async function crearMesaConLayout(params: {
   ancho: number;
   alto: number;
   administrativa: boolean;
+  esDomicilio: boolean;
 }) {
   const result = await pool.query(
-    `INSERT INTO mesas (numero, piso, capacidad, pos_x, pos_y, ancho, alto, activo, administrativa)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8)
+    `INSERT INTO mesas (numero, piso, capacidad, pos_x, pos_y, ancho, alto, activo, administrativa, es_domicilio)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $9)
      ON CONFLICT (numero, piso) WHERE zona_id IS NULL
      DO UPDATE SET capacidad = EXCLUDED.capacidad, pos_x = EXCLUDED.pos_x, pos_y = EXCLUDED.pos_y,
                    ancho = EXCLUDED.ancho, alto = EXCLUDED.alto, activo = true,
-                   administrativa = EXCLUDED.administrativa
-     RETURNING id, zona_id, numero, piso, capacidad, estado, pos_x, pos_y, ancho, alto, activo, administrativa`,
-    [params.numero, params.piso, params.capacidad, params.posX, params.posY, params.ancho, params.alto, params.administrativa],
+                   administrativa = EXCLUDED.administrativa, es_domicilio = EXCLUDED.es_domicilio
+     RETURNING id, zona_id, numero, piso, capacidad, estado, pos_x, pos_y, ancho, alto, activo, administrativa, es_domicilio`,
+    [
+      params.numero,
+      params.piso,
+      params.capacidad,
+      params.posX,
+      params.posY,
+      params.ancho,
+      params.alto,
+      params.administrativa,
+      params.esDomicilio,
+    ],
   );
   return result.rows[0];
 }
@@ -67,7 +78,14 @@ export async function actualizarPosicionMesa(
 
 export async function actualizarDetalleMesa(
   id: number,
-  params: { numero?: string; piso?: number; capacidad?: number; activo?: boolean; administrativa?: boolean },
+  params: {
+    numero?: string;
+    piso?: number;
+    capacidad?: number;
+    activo?: boolean;
+    administrativa?: boolean;
+    esDomicilio?: boolean;
+  },
 ) {
   const result = await pool.query(
     `UPDATE mesas
@@ -75,10 +93,19 @@ export async function actualizarDetalleMesa(
             piso = COALESCE($3, piso),
             capacidad = COALESCE($4, capacidad),
             activo = COALESCE($5, activo),
-            administrativa = COALESCE($6, administrativa)
+            administrativa = COALESCE($6, administrativa),
+            es_domicilio = COALESCE($7, es_domicilio)
       WHERE id = $1
-      RETURNING id, zona_id, numero, piso, capacidad, estado, pos_x, pos_y, ancho, alto, activo, administrativa`,
-    [id, params.numero ?? null, params.piso ?? null, params.capacidad ?? null, params.activo ?? null, params.administrativa ?? null],
+      RETURNING id, zona_id, numero, piso, capacidad, estado, pos_x, pos_y, ancho, alto, activo, administrativa, es_domicilio`,
+    [
+      id,
+      params.numero ?? null,
+      params.piso ?? null,
+      params.capacidad ?? null,
+      params.activo ?? null,
+      params.administrativa ?? null,
+      params.esDomicilio ?? null,
+    ],
   );
   return result.rowCount ? result.rows[0] : null;
 }
@@ -1097,8 +1124,37 @@ export async function getItemsPorOrden(ordenId: string, executor: Executor = poo
   return result.rows;
 }
 
-export async function cerrarOrdenEstado(client: PoolClient, ordenId: string) {
+/** Punto único donde una orden queda "completamente pagada" (cobro simple,
+ *  cuenta dividida, abonos, cobro administrativo — ver todos los call sites
+ *  en migao.service.ts) — si su mesa es `es_domicilio`, todavía no se cierra
+ *  de verdad: queda 'pendiente_entrega' para que Cocina la siga viendo igual
+ *  que antes, hasta que Caja confirme la entrega aparte (ver
+ *  confirmarEntregaDomicilio). Una mesa normal cierra de una, como siempre. */
+export async function cerrarOrdenEstado(client: PoolClient, ordenId: string): Promise<"cerrada" | "pendiente_entrega"> {
+  const mesaResult = await client.query(
+    `SELECT m.es_domicilio FROM ordenes o LEFT JOIN mesas m ON m.id = o.mesa_id WHERE o.id = $1`,
+    [ordenId],
+  );
+  const esDomicilio = mesaResult.rowCount ? Boolean(mesaResult.rows[0].es_domicilio) : false;
+  if (esDomicilio) {
+    await client.query(`UPDATE ordenes SET estado = 'pendiente_entrega' WHERE id = $1`, [ordenId]);
+    return "pendiente_entrega";
+  }
   await client.query(`UPDATE ordenes SET estado = 'cerrada', closed_at = now() WHERE id = $1`, [ordenId]);
+  return "cerrada";
+}
+
+/** Confirma que un pedido de domicilio ya pagado (estado 'pendiente_entrega')
+ *  de verdad se entregó — recién acá cierra la orden y libera la mesa. El
+ *  WHERE estado = 'pendiente_entrega' es la guarda: si la orden no está en
+ *  ese estado (ya cerrada, o nunca fue de domicilio), no hace nada y el
+ *  service lo traduce en un error. */
+export async function confirmarEntregaDomicilio(ordenId: string): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE ordenes SET estado = 'cerrada', closed_at = now() WHERE id = $1 AND estado = 'pendiente_entrega'`,
+    [ordenId],
+  );
+  return (result.rowCount ?? 0) > 0;
 }
 
 export async function cancelarOrdenEstado(client: PoolClient, ordenId: string) {

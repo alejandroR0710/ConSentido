@@ -451,7 +451,13 @@ export async function vistasDePendientesDeUsuario(usuarioId: string): Promise<Pe
     ...activos.filter((f) => f.usuarioId === usuarioId),
     ...resueltos.filter((f) => f.usuarioId === usuarioId && f.resueltoEn != null && f.resueltoEn.getTime() >= corte),
   ];
-  return armarVistas(propios, []);
+  // Con algún `esperando`, se cargan los pagos libres (con pagador) como en calcularEstado para ofrecer `opciones`.
+  let libres: (PagoLibre & { pagador: string })[] = [];
+  const { desde } = configBancolombia();
+  if (desde && propios.some((f) => f.estado === "esperando")) {
+    libres = await repo.listarPagosLibres(new Date(desde.getTime() - 3 * DIA_MS));
+  }
+  return armarVistas(propios, libres);
 }
 
 async function armarVistas(

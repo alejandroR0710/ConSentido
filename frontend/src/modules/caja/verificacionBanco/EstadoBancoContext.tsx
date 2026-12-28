@@ -15,9 +15,11 @@ interface Valor {
   chips: PendienteVista[];
   /** Consulta ya: `revisar` además pide al servidor revisar el correo (POST /revisar). */
   consultar: (revisar?: boolean) => void;
+  /** Solo /estado (con revisar del correo), sin tocar /mios: para el sondeo rápido del panel. */
+  consultarSoloEstado: (revisar?: boolean) => void;
 }
 
-const Contexto = createContext<Valor>({ estado: null, chips: [], consultar: () => {} });
+const Contexto = createContext<Valor>({ estado: null, chips: [], consultar: () => {}, consultarSoloEstado: () => {} });
 
 export function useEstadoBanco(): Valor {
   return useContext(Contexto);
@@ -60,9 +62,13 @@ export function EstadoBancoProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const secMios = useRef(0);
   const consultarMios = useCallback(async () => {
+    const mi = ++secMios.current;
     try {
-      setMios(await misPendientes());
+      const r = await misPendientes();
+      // Una respuesta más vieja no pisa a una más nueva.
+      if (mi === secMios.current) setMios(r);
     } catch {
       // Se conserva lo último.
     }
@@ -75,6 +81,8 @@ export function EstadoBancoProvider({ children }: { children: ReactNode }) {
     },
     [consultarEstado, consultarMios],
   );
+
+  const consultarSoloEstado = useCallback((revisar = false) => void consultarEstado(revisar), [consultarEstado]);
 
   useEffect(() => {
     consultar();
@@ -121,6 +129,9 @@ export function EstadoBancoProvider({ children }: { children: ReactNode }) {
     [mios, ocultosOk],
   );
 
-  const valor = useMemo(() => ({ estado, chips, consultar }), [estado, chips, consultar]);
+  const valor = useMemo(
+    () => ({ estado, chips, consultar, consultarSoloEstado }),
+    [estado, chips, consultar, consultarSoloEstado],
+  );
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;
 }

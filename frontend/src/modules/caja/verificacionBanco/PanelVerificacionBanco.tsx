@@ -44,7 +44,7 @@ export function PanelVerificacionBanco() {
   const { usuario } = useAuth();
   const { minimizadas } = useCuentasMinimizadas();
   const { minimizados } = useIngresosMinimizados();
-  const { estado, chips: chipsPendientes, consultar } = useEstadoBanco();
+  const { estado, chips: chipsPendientes, consultarSoloEstado } = useEstadoBanco();
   const hayBarra = minimizadas.length > 0 || minimizados.length > 0 || chipsPendientes.length > 0; // sube el panel por encima de la barra
   const [cerrados, setCerrados] = useState<string[]>(leerCerrados);
   const [ocultosOk, setOcultosOk] = useState<string[]>([]);
@@ -74,9 +74,9 @@ export function PanelVerificacionBanco() {
   // Sondeo rápido mientras haya cobros esperando.
   useEffect(() => {
     if (!hayEsperando) return;
-    const id = setInterval(() => consultar(true), REVISAR_MS);
+    const id = setInterval(() => consultarSoloEstado(true), REVISAR_MS);
     return () => clearInterval(id);
-  }, [hayEsperando, consultar]);
+  }, [hayEsperando, consultarSoloEstado]);
 
   // Los "llegó" se ocultan solos a los 8 s.
   const clavesOk = visibles

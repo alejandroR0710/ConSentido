@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../../shared/api/client";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { obtenerEstado, revisarAhora } from "./api";
+import { formatoHora, formatoMonto } from "./formato";
 import type { CobroVista, EstadoVerificacion } from "./tipos";
 
 const CLAVE_CERRADOS = "verificacion-banco:cerrados";
@@ -18,21 +19,6 @@ function leerCerrados(): string[] {
   } catch {
     return [];
   }
-}
-
-function formatoMonto(n: number): string {
-  const [ent, dec] = n.toFixed(2).split(".");
-  const miles = ent.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return `$${miles}${dec === "00" ? "" : "," + dec}`;
-}
-
-function formatoHora(iso: string): string {
-  return new Date(iso).toLocaleTimeString("es-CO", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: "America/Bogota",
-  });
 }
 
 function textoCobro(c: CobroVista): { texto: string; clase: string } {

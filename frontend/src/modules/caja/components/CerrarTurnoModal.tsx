@@ -143,6 +143,19 @@ export function CerrarTurnoModal({ resumen, onCerrar, onCerrado }: CerrarTurnoMo
         </div>
       </div>
 
+      {(resumen.verificacionBanco.sinPago > 0 || resumen.verificacionBanco.sinVerificar > 0) && (
+        <div className="mb-3 rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-900">
+          {resumen.verificacionBanco.sinPago > 0 && (
+            <div>
+              ⚠️ {resumen.verificacionBanco.sinPago} transferencia(s) sin pago de Bancolombia en este turno.
+            </div>
+          )}
+          {resumen.verificacionBanco.sinVerificar > 0 && (
+            <div>⏳ {resumen.verificacionBanco.sinVerificar} transferencia(s) sin verificar.</div>
+          )}
+        </div>
+      )}
+
       <p className="mb-3 text-sm text-brand-ink/70 dark:text-brand-vanilla/70">
         Cuenta el efectivo físico de la caja y escribe el total. Banco no requiere conteo.
       </p>

@@ -9,6 +9,9 @@ import { formatMoney as formatearMoneda } from "../../../shared/format/money";
 import { EditarMetodoPagoModal } from "../../../shared/components/EditarMetodoPagoModal";
 import { useRegistrarRefresco } from "../../../shared/refresh/RefrescoContext";
 import { cajaApi, type CategoriaGasto, type ModuloOrigenSlug, type MovimientoCaja, type ResumenTurno } from "../api";
+import { obtenerEstado } from "../verificacionBanco/api";
+import { EstadoBancoIcono } from "../verificacionBanco/EstadoBancoIcono";
+import type { EstadoVerificacion } from "../verificacionBanco/tipos";
 import { BotonFactura } from "../../migao/components/BotonFactura";
 import { migaoApi } from "../../migao/api";
 import { AdministracionModal } from "../components/AdministracionModal";
@@ -100,6 +103,17 @@ export function CajaPage() {
   const [imprimirResumenTurno, setImprimirResumenTurno] = useState(false);
   const [entregaTurnoAbierta, setEntregaTurnoAbierta] = useState(false);
 
+  // Verificación de transferencias (informativa). Sin permiso o apagada: queda null.
+  const [estadoBanco, setEstadoBanco] = useState<EstadoVerificacion | null>(null);
+  const cobroPorMovimiento = new Map<number, EstadoVerificacion["cobros"][number]>();
+  for (const c of estadoBanco?.activa ? estadoBanco.cobros : []) {
+    for (const id of c.movimientoIds) cobroPorMovimiento.set(Number(id), c);
+  }
+  const pendientesBanco = estadoBanco?.activa
+    ? estadoBanco.pagosSinVincular.length +
+      estadoBanco.cobros.filter((c) => c.estado === "ambiguo" || c.estado === "sin_pago").length
+    : 0;
+
   const turnoIdRef = useRef<string | null>(null);
   turnoIdRef.current = resumen?.turno.id ?? null;
 
@@ -135,6 +149,26 @@ export function CajaPage() {
       /* cuadro informativo — si falla, simplemente se queda en $0 */
     }
   }
+
+  useEffect(() => {
+    let cancelado = false;
+    const cargarEstadoBanco = async () => {
+      try {
+        const e = await obtenerEstado();
+        if (!cancelado) setEstadoBanco(e);
+      } catch {
+        // Sin permiso o sin conexión: la pantalla sigue sin los íconos.
+      }
+    };
+    void cargarEstadoBanco();
+    const id = setInterval(() => void cargarEstadoBanco(), POLL_MS);
+    window.addEventListener("verificacion-banco:revisar", cargarEstadoBanco);
+    return () => {
+      cancelado = true;
+      clearInterval(id);
+      window.removeEventListener("verificacion-banco:revisar", cargarEstadoBanco);
+    };
+  }, []);
 
   useEffect(() => {
     cargarCategorias();
@@ -189,6 +223,19 @@ export function CajaPage() {
                 className="rounded-md border border-brand-vanilla-dark px-2 py-1 text-xs font-medium text-brand-ink/70 hover:bg-brand-green-50 dark:border-brand-green-700 dark:text-brand-vanilla/70 dark:hover:bg-brand-green-700/40"
               >
                 📅 Historial
+              </Link>
+            )}
+            {estadoBanco?.activa && (
+              <Link
+                to="/caja/pagos-banco"
+                className="rounded-md border border-brand-vanilla-dark px-2 py-1 text-xs font-medium text-brand-ink/70 hover:bg-brand-green-50 dark:border-brand-green-700 dark:text-brand-vanilla/70 dark:hover:bg-brand-green-700/40"
+              >
+                🏦 Pagos sin vincular
+                {pendientesBanco > 0 && (
+                  <span className="ml-1 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    {pendientesBanco}
+                  </span>
+                )}
               </Link>
             )}
           </div>
@@ -513,6 +560,9 @@ export function CajaPage() {
                                       {m.modulo_origen_slug ?? m.categoria_gasto_nombre ?? "—"}
                                     </div>
                                     <span className="text-xs text-brand-ink/60 dark:text-brand-vanilla/60">{labelMetodoPago(m)}</span>
+                                    {estadoBanco && m.tipo === "ingreso" && m.metodo_pago === "banco" && cobroPorMovimiento.has(m.id) && (
+                                      <EstadoBancoIcono cobro={cobroPorMovimiento.get(m.id)!} estado={estadoBanco} />
+                                    )}
                                     {m.es_bolsillo && (
                                       <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-700 dark:bg-purple-900/40 dark:text-purple-400">
                                         🟣 Bolsillo

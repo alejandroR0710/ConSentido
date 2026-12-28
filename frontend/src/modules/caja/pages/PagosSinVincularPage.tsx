@@ -1,0 +1,207 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { ApiError } from "../../../shared/api/client";
+import { Modal } from "../../../shared/components/Modal";
+import { descartarPago, obtenerEstado } from "../verificacionBanco/api";
+import { formatoFechaHora, formatoMonto } from "../verificacionBanco/formato";
+import type { EstadoVerificacion } from "../verificacionBanco/tipos";
+import { VincularPagoModal } from "../verificacionBanco/VincularPagoModal";
+
+type Pago = EstadoVerificacion["pagosSinVincular"][number];
+
+const BOTON =
+  "rounded-md border border-brand-vanilla-dark px-2 py-1 text-xs text-brand-ink/70 hover:bg-brand-green-50 dark:border-brand-green-700 dark:text-brand-vanilla/70 dark:hover:bg-brand-green-700/40";
+
+export function PagosSinVincularPage() {
+  const [estado, setEstado] = useState<EstadoVerificacion | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [vinculando, setVinculando] = useState<Pago | null>(null);
+  const [descartando, setDescartando] = useState<Pago | null>(null);
+  const [motivo, setMotivo] = useState("");
+  const [guardando, setGuardando] = useState(false);
+
+  const cargar = useCallback(async () => {
+    try {
+      setEstado(await obtenerEstado());
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo cargar el estado de la verificación");
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargar();
+    const alEvento = () => void cargar();
+    window.addEventListener("verificacion-banco:revisar", alEvento);
+    return () => window.removeEventListener("verificacion-banco:revisar", alEvento);
+  }, [cargar]);
+
+  async function descartar() {
+    if (!descartando) return;
+    setGuardando(true);
+    try {
+      await descartarPago(descartando.id, motivo.trim());
+      window.dispatchEvent(new Event("verificacion-banco:revisar"));
+      setDescartando(null);
+      setMotivo("");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo descartar el pago");
+      setDescartando(null);
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  const ambiguos = estado?.cobros.filter((c) => c.estado === "ambiguo") ?? [];
+  const sinPago = estado?.cobros.filter((c) => c.estado === "sin_pago") ?? [];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-xl font-semibold text-brand-green-700 dark:text-brand-vanilla">Pagos sin vincular</h1>
+        <Link to="/caja" className={BOTON}>
+          ← Caja
+        </Link>
+      </div>
+
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      {estado && !estado.activa && (
+        <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">La verificación de pagos está apagada.</p>
+      )}
+
+      {estado?.activa && (
+        <>
+          <section>
+            <h2 className="mb-2 font-medium text-brand-green-700 dark:text-brand-vanilla">Pagos recibidos sin cobro</h2>
+            {estado.pagosSinVincular.length === 0 ? (
+              <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">No hay pagos pendientes de vincular.</p>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-brand-vanilla-dark dark:border-brand-green-700">
+                <table className="w-full text-sm">
+                  <thead className="text-left text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
+                    <tr>
+                      <th className="p-2">Pagador</th>
+                      <th className="p-2">Monto</th>
+                      <th className="p-2">Saldo libre</th>
+                      <th className="p-2">Cuenta</th>
+                      <th className="p-2">Fecha</th>
+                      <th className="p-2"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-brand-ink dark:text-brand-vanilla">
+                    {estado.pagosSinVincular.map((p) => (
+                      <tr key={p.id} className="border-t border-brand-vanilla-dark dark:border-brand-green-700">
+                        <td className="p-2">{p.pagador}</td>
+                        <td className="p-2">{formatoMonto(p.monto)}</td>
+                        <td className="p-2">{formatoMonto(p.saldo)}</td>
+                        <td className="p-2">{p.cuenta}</td>
+                        <td className="p-2">{formatoFechaHora(p.fechaPago)}</td>
+                        <td className="flex gap-2 p-2">
+                          <button className={BOTON} onClick={() => setVinculando(p)}>
+                            Vincular
+                          </button>
+                          <button className={BOTON} onClick={() => setDescartando(p)}>
+                            Descartar
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section>
+            <h2 className="mb-2 font-medium text-brand-green-700 dark:text-brand-vanilla">Cobros con varios pagos posibles</h2>
+            {ambiguos.length === 0 ? (
+              <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">Ninguno.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {ambiguos.map((c) => (
+                  <li key={c.clave} className="rounded-lg border border-brand-vanilla-dark p-3 text-sm dark:border-brand-green-700">
+                    <div className="font-medium text-brand-ink dark:text-brand-vanilla">
+                      🔀 {formatoMonto(c.monto)} · {formatoFechaHora(c.createdAt)}
+                    </div>
+                    <ul className="mt-1 text-xs text-brand-ink/70 dark:text-brand-vanilla/70">
+                      {c.opciones.map((o) => (
+                        <li key={o.id}>
+                          {o.pagador} · {formatoFechaHora(o.fechaPago)}
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section>
+            <h2 className="mb-2 font-medium text-brand-green-700 dark:text-brand-vanilla">Cobros sin pago</h2>
+            {sinPago.length === 0 ? (
+              <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">Ninguno.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {sinPago.map((c) => (
+                  <li key={c.clave} className="rounded-lg border border-brand-vanilla-dark p-3 text-sm text-brand-ink dark:border-brand-green-700 dark:text-brand-vanilla">
+                    ⚠️ {formatoMonto(c.monto)} · {formatoFechaHora(c.createdAt)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section>
+            <h2 className="mb-2 font-medium text-brand-green-700 dark:text-brand-vanilla">Correos no reconocidos</h2>
+            {estado.noReconocidos.length === 0 ? (
+              <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">Ninguno.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {estado.noReconocidos.map((n) => (
+                  <li key={n.gmailId} className="rounded-lg border border-brand-vanilla-dark p-3 text-sm dark:border-brand-green-700">
+                    <div className="font-medium text-brand-ink dark:text-brand-vanilla">{n.asunto}</div>
+                    <div className="text-xs text-brand-ink/70 dark:text-brand-vanilla/70">
+                      {formatoFechaHora(n.recibidoEn)} · {n.motivo}
+                    </div>
+                    <div className="mt-1 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">{n.extracto}</div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
+
+      {vinculando && estado && (
+        <VincularPagoModal
+          pago={vinculando}
+          cobros={estado.cobros}
+          onCerrar={() => setVinculando(null)}
+          onVinculado={() => setVinculando(null)}
+        />
+      )}
+
+      {descartando && (
+        <Modal titulo="Descartar pago" onCerrar={() => setDescartando(null)}>
+          <p className="mb-3 text-sm text-brand-ink/70 dark:text-brand-vanilla/70">
+            {descartando.pagador} · {formatoMonto(descartando.monto)}
+          </p>
+          <label className="mb-1 block text-xs font-medium">Motivo</label>
+          <input
+            autoFocus
+            value={motivo}
+            onChange={(e) => setMotivo(e.target.value)}
+            className="mb-3 w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-3 py-2 text-sm text-brand-ink outline-none dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
+          />
+          <button
+            onClick={descartar}
+            disabled={guardando || motivo.trim().length === 0}
+            className="w-full rounded-md bg-red-600 px-4 py-3 font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+          >
+            {guardando ? "Descartando..." : "Descartar"}
+          </button>
+        </Modal>
+      )}
+    </div>
+  );
+}

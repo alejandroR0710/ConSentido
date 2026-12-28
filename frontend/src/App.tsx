@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { CajaHistorialPage } from "./modules/caja/pages/CajaHistorialPage";
 import { CajaPage } from "./modules/caja/pages/CajaPage";
+import { PagosSinVincularPage } from "./modules/caja/pages/PagosSinVincularPage";
 import { CalculadoraConcretoPage } from "./modules/concreto/pages/CalculadoraConcretoPage";
 import { ClientesPage } from "./modules/con_sentido/pages/ClientesPage";
 import { ConSentidoPage } from "./modules/con_sentido/pages/ConSentidoPage";
@@ -57,6 +58,7 @@ export default function App() {
       >
         <Route path="/" element={<HomeRoute />} />
         <Route path="/caja" element={<CajaPage />} />
+        <Route path="/caja/pagos-banco" element={<PagosSinVincularPage />} />
         <Route path="/caja/historial" element={<CajaHistorialPage />} />
         <Route path="/caja/historial/egresos-acumulado" element={<HistorialEgresosAcumuladoPage />} />
         <Route path="/con-sentido" element={<ConSentidoPage />} />

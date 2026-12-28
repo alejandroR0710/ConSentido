@@ -191,7 +191,8 @@ CREATE TABLE movimientos_caja (
   FOREIGN KEY (categoria_gasto_id) REFERENCES categorias_gasto(id),
   FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
   INDEX idx_movimientos_caja_turno (turno_id, created_at),
-  INDEX idx_movimientos_caja_referencia (referencia_entidad, referencia_id)
+  INDEX idx_movimientos_caja_referencia (referencia_entidad, referencia_id),
+  INDEX idx_movimientos_caja_banco (metodo_pago, tipo, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 
 CREATE TABLE movimientos_caja_ediciones (
@@ -1300,10 +1301,24 @@ CREATE TABLE pagos_bancolombia_vinculos (
   monto              DECIMAL(12,2) NOT NULL,
   ref_entidad        VARCHAR(80) NULL,
   ref_id             VARCHAR(64) NULL,
+  -- created_at del movimiento al vincular: si el movimiento se borra y se
+  -- re-crea partido (cerrarTaller), el vínculo se pasa a la fila hermana.
+  cobro_creado_en    DATETIME(6) NULL,
   creado_en          DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   creado_por         CHAR(36) NULL,
   FOREIGN KEY (pago_id) REFERENCES pagos_bancolombia(id),
   FOREIGN KEY (movimiento_caja_id) REFERENCES movimientos_caja(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
+
+-- Pares (cobro, pago) que alguien desvinculó a mano: el emparejamiento
+-- automático no los vuelve a unir (vincular a mano sí, y borra la exclusión).
+CREATE TABLE pagos_bancolombia_exclusiones (
+  movimiento_caja_id BIGINT NOT NULL,
+  pago_id            BIGINT NOT NULL,
+  created_at         DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (movimiento_caja_id, pago_id),
+  FOREIGN KEY (movimiento_caja_id) REFERENCES movimientos_caja(id) ON DELETE CASCADE,
+  FOREIGN KEY (pago_id) REFERENCES pagos_bancolombia(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 
 CREATE TABLE pagos_bancolombia_no_reconocidos (
@@ -1323,7 +1338,7 @@ CREATE TABLE verificacion_banco_manual (
   FOREIGN KEY (movimiento_caja_id) REFERENCES movimientos_caja(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 
--- clave: '<clave del cobro>:sin_pago' o 'sin_conexion:<fecha-hora del corte>'
+-- clave: '<clave del cobro>:sin_pago', 'borrado:<cobro>', 'manual:<cobro>' o 'sin_conexion:<fecha-hora del corte>'
 CREATE TABLE verificacion_banco_alertas (
   clave     VARCHAR(191) PRIMARY KEY,
   creado_en DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)

@@ -40,7 +40,16 @@ export const SIN_CONEXION_MIN = 5;
 const MIN_MS = 60000;
 const centavos = (n: number) => Math.round(n * 100);
 
-export function tipoDeModulo(slug: string | null): TipoCobro {
+/** Entidades cuyo cobro se hace a distancia (abono de pedido, cobro de vale, abono/saldo de taller). */
+const ENTIDADES_DISTANCIA = new Set(["pedido_abonos", "vales_cobro", "reserva_taller"]);
+
+/**
+ * La entidad manda: un abono de pedido se reparte por área (slug migao, con_sentido…) y un
+ * taller cerrado pasa a slug talleres/migao, pero siguen siendo cobros a distancia.
+ * Sin entidad conocida se usa el área de origen.
+ */
+export function tipoDeModulo(refEntidad: string | null, slug: string | null): TipoCobro {
+  if (refEntidad && ENTIDADES_DISTANCIA.has(refEntidad)) return "distancia";
   return slug === "pedidos" || slug === "vales" || slug === "anticipos_talleres" ? "distancia" : "mostrador";
 }
 
@@ -58,14 +67,19 @@ export function agruparCobros(filas: FilaBanco[]): Cobro[] {
     filas: fs,
     monto: fs.reduce((s, f) => s + centavos(f.monto), 0) / 100,
     createdAt: fs[0].createdAt,
-    tipo: tipoDeModulo(fs[0].moduloSlug),
+    tipo: tipoDeModulo(fs[0].refEntidad, fs[0].moduloSlug),
     usuarioId: fs[0].usuarioId,
     pagoId: fs.find((f) => f.pagoId != null)?.pagoId ?? null,
     manual: fs.some((f) => f.manual),
   }));
 }
 
-export function candidatos(cobro: Cobro, pagos: PagoLibre[]): PagoLibre[] {
+/** Pares (movimiento, pago) desvinculados a mano: clave `${movimientoId}:${pagoId}`. */
+export type Exclusiones = Set<string>;
+const SIN_EXCLUSIONES: Exclusiones = new Set();
+export const claveExclusion = (movimientoId: number, pagoId: number) => `${movimientoId}:${pagoId}`;
+
+export function candidatos(cobro: Cobro, pagos: PagoLibre[], excluidos: Exclusiones = SIN_EXCLUSIONES): PagoLibre[] {
   const r = REGLAS[cobro.tipo];
   const t = cobro.createdAt.getTime();
   const desde = t - r.antesMin * MIN_MS;
@@ -73,17 +87,22 @@ export function candidatos(cobro: Cobro, pagos: PagoLibre[]): PagoLibre[] {
   const m = centavos(cobro.monto);
   return pagos.filter((p) => {
     const f = p.fechaPago.getTime();
-    return centavos(p.saldo) === m && f >= desde && f <= hasta;
+    if (centavos(p.saldo) !== m || f < desde || f > hasta) return false;
+    return !cobro.filas.some((fila) => excluidos.has(claveExclusion(fila.id, p.id)));
   });
 }
 
-export function emparejarAutomatico(cobros: Cobro[], pagos: PagoLibre[]): { cobroClave: string; pagoId: number }[] {
+export function emparejarAutomatico(
+  cobros: Cobro[],
+  pagos: PagoLibre[],
+  excluidos: Exclusiones = SIN_EXCLUSIONES,
+): { cobroClave: string; pagoId: number }[] {
   const libres = cobros.filter((c) => c.pagoId == null && !c.manual);
   const pagosOk = pagos.filter((p) => centavos(p.saldo) > 0);
   const porCobro = new Map<string, PagoLibre[]>();
   const porPago = new Map<number, number>();
   for (const c of libres) {
-    const cand = candidatos(c, pagosOk);
+    const cand = candidatos(c, pagosOk, excluidos);
     porCobro.set(c.clave, cand);
     for (const p of cand) porPago.set(p.id, (porPago.get(p.id) ?? 0) + 1);
   }

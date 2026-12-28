@@ -3,7 +3,8 @@ import { NextFunction, Request, Response, Router } from "express";
 import { asyncHandler } from "../../../shared/utils/async-handler";
 import { Errors } from "../../../shared/utils/app-error";
 import { configBancolombia } from "./config";
-import { entradaGmailSchema } from "./verificacion_banco.schema";
+import { registrarLatido } from "./verificacion_banco.repository";
+import { validarLoteGmail } from "./verificacion_banco.schema";
 import { recibirDeGmail } from "./verificacion_banco.service";
 
 // Entrada servidor a servidor (Apps Script de Gmail): secreto en `x-bancolombia-key`, fail-closed.
@@ -25,6 +26,12 @@ entradaBancolombiaRouter.use(exigirClave);
 entradaBancolombiaRouter.post(
   "/pagos",
   asyncHandler(async (req: Request, res: Response) => {
-    res.json(await recibirDeGmail(entradaGmailSchema.parse(req.body)));
+    // El latido va antes de validar: el script está vivo aunque mande algo raro.
+    await registrarLatido();
+    const { entrada, descartados } = validarLoteGmail(req.body);
+    if (descartados.length > 0) {
+      console.warn("[verificacion_banco] ítems inválidos descartados del lote de Gmail:", descartados.join(", "));
+    }
+    res.json(await recibirDeGmail(entrada));
   }),
 );

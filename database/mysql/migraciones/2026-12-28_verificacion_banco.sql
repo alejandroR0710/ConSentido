@@ -4,8 +4,18 @@
 -- permiso general.caja.verificar_banco (Root, Super Root, Cajero).
 --
 -- Correr en phpMyAdmin ANTES del push. Re-ejecutable: CREATE TABLE IF NOT
--- EXISTS, INSERT IGNORE y WHERE NOT EXISTS. Sintaxis MySQL directa.
+-- EXISTS, índice condicional, INSERT IGNORE y WHERE NOT EXISTS. Sintaxis MySQL directa.
 -- ============================================================================
+
+-- Índice para leer los ingresos por banco recientes (cada consulta del panel).
+-- CREATE INDEX no tiene IF NOT EXISTS en MySQL: se arma solo si falta.
+SET @idx_banco := (SELECT COUNT(*) FROM information_schema.STATISTICS
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'movimientos_caja'
+                      AND INDEX_NAME = 'idx_movimientos_caja_banco');
+SET @sql_banco := IF(@idx_banco = 0,
+  'CREATE INDEX idx_movimientos_caja_banco ON movimientos_caja (metodo_pago, tipo, created_at)',
+  'SELECT 1');
+PREPARE stmt_banco FROM @sql_banco; EXECUTE stmt_banco; DEALLOCATE PREPARE stmt_banco;
 
 CREATE TABLE IF NOT EXISTS pagos_bancolombia (
   id              BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -28,10 +38,24 @@ CREATE TABLE IF NOT EXISTS pagos_bancolombia_vinculos (
   monto              DECIMAL(12,2) NOT NULL,
   ref_entidad        VARCHAR(80) NULL,
   ref_id             VARCHAR(64) NULL,
+  -- created_at del movimiento al vincular: si el movimiento se borra y se
+  -- re-crea partido (cerrarTaller), el vínculo se pasa a la fila hermana.
+  cobro_creado_en    DATETIME(6) NULL,
   creado_en          DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   creado_por         CHAR(36) NULL,
   FOREIGN KEY (pago_id) REFERENCES pagos_bancolombia(id),
   FOREIGN KEY (movimiento_caja_id) REFERENCES movimientos_caja(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
+
+-- Pares (cobro, pago) que alguien desvinculó a mano: el emparejamiento
+-- automático no los vuelve a unir (vincular a mano sí, y borra la exclusión).
+CREATE TABLE IF NOT EXISTS pagos_bancolombia_exclusiones (
+  movimiento_caja_id BIGINT NOT NULL,
+  pago_id            BIGINT NOT NULL,
+  created_at         DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (movimiento_caja_id, pago_id),
+  FOREIGN KEY (movimiento_caja_id) REFERENCES movimientos_caja(id) ON DELETE CASCADE,
+  FOREIGN KEY (pago_id) REFERENCES pagos_bancolombia(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 
 CREATE TABLE IF NOT EXISTS pagos_bancolombia_no_reconocidos (
@@ -51,7 +75,7 @@ CREATE TABLE IF NOT EXISTS verificacion_banco_manual (
   FOREIGN KEY (movimiento_caja_id) REFERENCES movimientos_caja(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 
--- clave: '<clave del cobro>:sin_pago' o 'sin_conexion:<fecha-hora del corte>'
+-- clave: '<clave del cobro>:sin_pago', 'borrado:<cobro>', 'manual:<cobro>' o 'sin_conexion:<fecha-hora del corte>'
 CREATE TABLE IF NOT EXISTS verificacion_banco_alertas (
   clave     VARCHAR(191) PRIMARY KEY,
   creado_en DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)

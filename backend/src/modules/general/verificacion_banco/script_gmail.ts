@@ -29,13 +29,15 @@ async function pedirRevision(): Promise<void> {
   const { scriptUrl, scriptToken } = configBancolombia();
   if (!scriptUrl || !scriptToken) return;
   try {
-    await fetch(scriptUrl, {
+    const r = await fetch(scriptUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: scriptToken }),
       redirect: "follow",
       signal: AbortSignal.timeout(20000),
     });
+    const j = (await r.json().catch(() => null)) as { ok?: boolean } | null;
+    if (!j?.ok) console.warn("[verificacion_banco] el script de Gmail no confirmó la revisión", r.status, j);
   } catch (err) {
     console.error("[verificacion_banco] no se pudo avisar al script de Gmail", err);
   }

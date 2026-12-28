@@ -56,12 +56,9 @@ verificacionBancoRouter.post(
       if (filas.some((f) => f.pagoId != null)) throw Errors.badRequest("Ese cobro ya tiene un pago vinculado");
       const total = filas.reduce((s, f) => s + centavos(f.monto), 0);
       if (total > centavos(pago.saldo)) throw Errors.badRequest("El monto supera lo que queda libre de este pago");
-      await repo.crearVinculos(
-        client,
-        pagoId,
-        filas.map((f) => ({ movimientoId: f.id, monto: f.monto, refEntidad: f.refEntidad, refId: f.refId })),
-        usuarioId,
-      );
+      await repo.crearVinculos(client, pagoId, filas, usuarioId);
+      // Vincular a mano vale aunque antes se hubiera desvinculado este mismo par.
+      await repo.borrarExclusiones(client, filas.map((f) => f.id), pagoId);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
@@ -82,7 +79,10 @@ verificacionBancoRouter.post(
     try {
       await client.query("BEGIN");
       const filas = await repo.filasDeCobros(client, [movimientoId]);
-      await repo.borrarVinculoDeCobro(client, filas.map((f) => f.id));
+      const movIds = filas.map((f) => f.id);
+      const pagoIds = await repo.borrarVinculoDeCobro(client, movIds);
+      // Sin esto el emparejamiento automático volvería a unir el mismo par en la siguiente consulta.
+      await repo.excluirPares(client, movIds, pagoIds);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");

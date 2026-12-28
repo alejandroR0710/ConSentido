@@ -1,5 +1,5 @@
 import { PoolClient, pool } from "../../../shared/db/pool";
-import type { FilaBanco, PagoLibre } from "./emparejamiento";
+import { claveExclusion, type FilaBanco, type PagoLibre } from "./emparejamiento";
 
 export async function guardarPagos(
   pagos: { gmailId: string; pagador: string; monto: number; cuenta: string; fechaPago: string }[],
@@ -63,6 +63,7 @@ export async function listarFilasBanco(desde: Date): Promise<FilaBanco[]> {
   }));
 }
 
+/** Pagos con saldo libre con fecha_pago >= desde. */
 export async function listarPagosLibres(
   desde: Date,
 ): Promise<(PagoLibre & { pagador: string; cuenta: string })[]> {
@@ -90,30 +91,74 @@ export async function listarPagosLibres(
 export async function crearVinculos(
   client: PoolClient,
   pagoId: number,
-  filas: { movimientoId: number; monto: number; refEntidad: string | null; refId: string | null }[],
+  filas: FilaBanco[],
   usuarioId: string | null,
 ): Promise<void> {
   for (const f of filas) {
     await client.query(
-      `INSERT INTO pagos_bancolombia_vinculos (pago_id, movimiento_caja_id, monto, ref_entidad, ref_id, creado_por)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [pagoId, f.movimientoId, f.monto, f.refEntidad, f.refId, usuarioId],
+      `INSERT INTO pagos_bancolombia_vinculos
+         (pago_id, movimiento_caja_id, monto, ref_entidad, ref_id, cobro_creado_en, creado_por)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [pagoId, f.id, f.monto, f.refEntidad, f.refId, f.createdAt, usuarioId],
     );
   }
 }
 
-/** Borra el vínculo de los cobros (el pago vuelve a quedar libre). */
-export async function borrarVinculoDeCobro(client: PoolClient, movimientoIds: number[]): Promise<void> {
+/** Exclusiones (desvinculado a mano) de los movimientos dados. */
+export async function listarExclusiones(movimientoIds: number[]): Promise<Set<string>> {
+  if (movimientoIds.length === 0) return new Set();
+  const r = await pool.query(
+    `SELECT movimiento_caja_id, pago_id FROM pagos_bancolombia_exclusiones WHERE movimiento_caja_id = ANY($1)`,
+    [movimientoIds],
+  );
+  return new Set(r.rows.map((e: any) => claveExclusion(Number(e.movimiento_caja_id), Number(e.pago_id))));
+}
+
+/** Marca cada movimiento × pago como excluido del emparejamiento automático. */
+export async function excluirPares(client: PoolClient, movimientoIds: number[], pagoIds: number[]): Promise<void> {
+  for (const m of movimientoIds) {
+    for (const p of pagoIds) {
+      await client.query(
+        `INSERT IGNORE INTO pagos_bancolombia_exclusiones (movimiento_caja_id, pago_id) VALUES ($1, $2)`,
+        [m, p],
+      );
+    }
+  }
+}
+
+/** Vincular a mano levanta la exclusión de ese pago para esos movimientos. */
+export async function borrarExclusiones(client: PoolClient, movimientoIds: number[], pagoId: number): Promise<void> {
   if (movimientoIds.length === 0) return;
+  await client.query(
+    `DELETE FROM pagos_bancolombia_exclusiones WHERE movimiento_caja_id = ANY($1) AND pago_id = $2`,
+    [movimientoIds, pagoId],
+  );
+}
+
+/** Borra el vínculo de los cobros (el pago vuelve a quedar libre); devuelve los pagos que tenían. */
+export async function borrarVinculoDeCobro(client: PoolClient, movimientoIds: number[]): Promise<number[]> {
+  if (movimientoIds.length === 0) return [];
+  const r = await client.query(
+    `SELECT DISTINCT pago_id FROM pagos_bancolombia_vinculos WHERE movimiento_caja_id = ANY($1)`,
+    [movimientoIds],
+  );
   await client.query(`DELETE FROM pagos_bancolombia_vinculos WHERE movimiento_caja_id = ANY($1)`, [movimientoIds]);
+  return r.rows.map((v: any) => Number(v.pago_id));
 }
 
 /** Vínculos cuyo movimiento fue borrado (ON DELETE SET NULL). */
 export async function vinculosHuerfanos(): Promise<
-  { id: number; pagoId: number; monto: number; refEntidad: string | null; refId: string | null }[]
+  {
+    id: number;
+    pagoId: number;
+    monto: number;
+    refEntidad: string | null;
+    refId: string | null;
+    cobroCreadoEn: Date | null;
+  }[]
 > {
   const r = await pool.query(
-    `SELECT id, pago_id, monto, ref_entidad, ref_id
+    `SELECT id, pago_id, monto, ref_entidad, ref_id, cobro_creado_en
        FROM pagos_bancolombia_vinculos WHERE movimiento_caja_id IS NULL ORDER BY id`,
   );
   return r.rows.map((v: any) => ({
@@ -122,7 +167,45 @@ export async function vinculosHuerfanos(): Promise<
     monto: Number(v.monto),
     refEntidad: v.ref_entidad ?? null,
     refId: v.ref_id ?? null,
+    cobroCreadoEn: v.cobro_creado_en ?? null,
   }));
+}
+
+/**
+ * Pasa un vínculo huérfano a una fila hermana sin vínculo (misma referencia y hora de creación:
+ * cerrarTaller borra la fila y crea una derivada). La hora se compara con margen de 1 ms porque
+ * mysql2 trunca DATETIME(6) a milisegundos. true si encontró hermana.
+ */
+export async function reasignarVinculoAHermana(
+  vinculoId: number,
+  refEntidad: string,
+  refId: string,
+  cobroCreadoEn: Date,
+): Promise<boolean> {
+  const h = await pool.query(
+    `SELECT mc.id FROM movimientos_caja mc
+      WHERE mc.tipo = 'ingreso' AND mc.metodo_pago = 'banco'
+        AND mc.referencia_entidad = $1 AND mc.referencia_id = $2
+        AND mc.created_at >= $3 AND mc.created_at < $3 + INTERVAL 1000 MICROSECOND
+        AND NOT EXISTS (SELECT 1 FROM pagos_bancolombia_vinculos v WHERE v.movimiento_caja_id = mc.id)
+      ORDER BY mc.id LIMIT 1`,
+    [refEntidad, refId, cobroCreadoEn],
+  );
+  if (h.rows.length === 0) return false;
+  const r = await pool.query(
+    `UPDATE pagos_bancolombia_vinculos SET movimiento_caja_id = $1 WHERE id = $2 AND movimiento_caja_id IS NULL`,
+    [Number(h.rows[0].id), vinculoId],
+  );
+  return r.rowCount > 0;
+}
+
+/** Deja rastro en auditoria (sin usuario: lo hace el sistema) antes de borrar vínculos huérfanos. */
+export async function auditarVinculosBorrados(pagoId: number, detalle: Record<string, unknown>): Promise<void> {
+  await pool.query(
+    `INSERT INTO auditoria (usuario_id, modulo_id, accion, entidad, entidad_id, detalle, ip)
+     VALUES (NULL, NULL, 'vinculo_banco_huerfano_borrado', 'pagos_bancolombia', $1, $2, NULL)`,
+    [String(pagoId), JSON.stringify(detalle)],
+  );
 }
 
 export async function borrarVinculos(ids: number[]): Promise<void> {
@@ -209,7 +292,8 @@ export async function filasDeCobros(client: PoolClient, movimientoIds: number[])
       const hermanas = await client.query(
         `SELECT id FROM movimientos_caja
           WHERE tipo = 'ingreso' AND metodo_pago = 'banco'
-            AND referencia_entidad = $1 AND referencia_id = $2 AND created_at = $3`,
+            AND referencia_entidad = $1 AND referencia_id = $2
+            AND created_at >= $3 AND created_at < $3 + INTERVAL 1000 MICROSECOND`,
         [s.referencia_entidad, s.referencia_id, s.created_at],
       );
       for (const h of hermanas.rows) ids.add(Number(h.id));

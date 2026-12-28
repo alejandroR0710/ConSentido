@@ -42,7 +42,7 @@ const ROLES_ADMIN = ["Root", "Super Root"];
 
 const pesos = (n: number) => "$" + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 const hora = (d: Date) =>
-  new Intl.DateTimeFormat("es-CO", { timeZone: ZONA, hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
+  new Intl.DateTimeFormat("es-CO", { timeZone: ZONA, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
 
 function nombreCorto(n: string): string {
   const t = n.trim().split(/\s+/);
@@ -79,47 +79,98 @@ function ventanas(desdeConfig: Date, ahora: Date) {
 export async function recibirDeGmail(body: EntradaGmail): Promise<{ guardados: number }> {
   const guardados = await repo.guardarPagos(body.pagos);
   await repo.guardarNoReconocidos(body.noReconocidos);
-  await repo.registrarLatido();
   await emparejarYAvisar();
   return { guardados };
 }
 
-export async function emparejarYAvisar(): Promise<void> {
+// Una sola corrida a la vez (sin procesos de fondo: solo se dispara desde peticiones).
+let enCurso: Promise<void> | null = null;
+let ultimoFin = 0;
+const RECIENTE_MS = 5000;
+
+/** Corre el emparejamiento siempre, encadenado detrás de la corrida en vuelo (si la hay). */
+export function emparejarYAvisar(): Promise<void> {
+  const previa = enCurso;
+  const p = (previa ? previa.catch(() => undefined) : Promise.resolve())
+    .then(() => emparejarYAvisarUnaVez())
+    .finally(() => {
+      ultimoFin = Date.now();
+      if (enCurso === p) enCurso = null;
+    });
+  enCurso = p;
+  return p;
+}
+
+/** Desde el panel: espera la corrida en vuelo; si la última terminó hace < 5 s, no corre otra. */
+async function emparejarSiHaceFalta(): Promise<void> {
+  if (enCurso) return enCurso;
+  if (Date.now() - ultimoFin < RECIENTE_MS) return;
+  return emparejarYAvisar();
+}
+
+const claveGrupoHuerfano = (h: { id: number; refEntidad: string | null; refId: string | null; cobroCreadoEn: Date | null }) =>
+  h.refEntidad && h.refId && h.cobroCreadoEn
+    ? `${h.refEntidad}:${h.refId}:${h.cobroCreadoEn.toISOString()}`
+    : `vinculo:${h.id}`;
+
+async function emparejarYAvisarUnaVez(): Promise<void> {
   const { desde } = configBancolombia();
   if (!desde) return;
   const ahora = new Date();
   const v = ventanas(desde, ahora);
 
-  // 1. Cobros borrados que tenían pago confirmado.
+  // 1. Vínculos cuyo movimiento se borró. Si la fila se re-creó partida (cerrarTaller: misma
+  //    referencia y hora), el vínculo pasa a la hermana sin avisar; si no, un aviso por cobro.
   const huerfanos = await repo.vinculosHuerfanos();
-  if (huerfanos.length > 0) {
-    const pagos = await repo.obtenerPagos([...new Set(huerfanos.map((h) => h.pagoId))]);
-    for (const h of huerfanos) {
-      if (!(await repo.marcarAlerta(`borrado:${h.id}`))) continue;
-      const p = pagos.find((x) => x.id === h.pagoId);
+  const sinHermana: typeof huerfanos = [];
+  for (const h of huerfanos) {
+    const movido =
+      h.refEntidad && h.refId && h.cobroCreadoEn
+        ? await repo.reasignarVinculoAHermana(h.id, h.refEntidad, h.refId, h.cobroCreadoEn)
+        : false;
+    if (!movido) sinHermana.push(h);
+  }
+  if (sinHermana.length > 0) {
+    const grupos = new Map<string, typeof huerfanos>();
+    for (const h of sinHermana) {
+      const k = claveGrupoHuerfano(h);
+      const g = grupos.get(k);
+      if (g) g.push(h); else grupos.set(k, [h]);
+    }
+    const pagos = await repo.obtenerPagos([...new Set(sinHermana.map((h) => h.pagoId))]);
+    for (const [clave, g] of grupos) {
+      const monto = g.reduce((s, h) => s + Math.round(h.monto * 100), 0) / 100;
+      for (const pagoId of new Set(g.map((h) => h.pagoId))) {
+        await repo.auditarVinculosBorrados(pagoId, {
+          cobro: clave,
+          vinculos: g.filter((h) => h.pagoId === pagoId).map((h) => ({ id: h.id, monto: h.monto })),
+          refEntidad: g[0].refEntidad,
+          refId: g[0].refId,
+          cobroCreadoEn: g[0].cobroCreadoEn?.toISOString() ?? null,
+        });
+      }
+      if (!(await repo.marcarAlerta(`borrado:${clave}`))) continue;
+      const p = pagos.find((x) => x.id === g[0].pagoId);
       await avisar(ROLES_ADMIN, {
         titulo: "🗑️ Se borró un cobro con pago confirmado",
-        cuerpo: `Pago de ${p ? nombreCorto(p.pagador) : "un cliente"} por ${pesos(h.monto)} quedó sin vincular.`,
+        cuerpo: `Pago de ${p ? nombreCorto(p.pagador) : "un cliente"} por ${pesos(monto)} quedó sin vincular.`,
       });
     }
-    await repo.borrarVinculos(huerfanos.map((h) => h.id));
+    await repo.borrarVinculos(sinHermana.map((h) => h.id));
   }
 
-  // 2. Emparejamiento automático.
+  // 2. Emparejamiento automático (sin los pares desvinculados a mano).
   const cobros = agruparCobros(await repo.listarFilasBanco(v.cobros));
+  const excluidos = await repo.listarExclusiones(cobros.flatMap((c) => c.filas.map((f) => f.id)));
   const libres = await repo.listarPagosLibres(v.pagos);
-  const pares = emparejarAutomatico(cobros, libres);
+  const pares = emparejarAutomatico(cobros, libres, excluidos);
+  const emparejados = new Set(pares.map((p) => p.cobroClave));
   for (const par of pares) {
     const cobro = cobros.find((c) => c.clave === par.cobroClave)!;
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      await repo.crearVinculos(
-        client,
-        par.pagoId,
-        cobro.filas.map((f) => ({ movimientoId: f.id, monto: f.monto, refEntidad: f.refEntidad, refId: f.refId })),
-        null,
-      );
+      await repo.crearVinculos(client, par.pagoId, cobro.filas, null);
       await client.query("COMMIT");
       cobro.pagoId = par.pagoId;
     } catch (err) {
@@ -130,12 +181,12 @@ export async function emparejarYAvisar(): Promise<void> {
     }
   }
 
-  // 3. Cobros vencidos sin pago.
+  // 3. Cobros vencidos sin pago (los emparejados en esta corrida no cuentan, aunque el INSERT fallara).
   const latido = await repo.obtenerUltimoLatido();
   const pagosActuales = pares.length > 0 ? await repo.listarPagosLibres(v.pagos) : libres;
   for (const c of cobros) {
-    if (c.pagoId != null || c.manual) continue;
-    const ops = candidatos(c, pagosActuales).length;
+    if (c.pagoId != null || c.manual || emparejados.has(c.clave)) continue;
+    const ops = candidatos(c, pagosActuales, excluidos).length;
     if (estadoDe(c, ops, ahora, latido) !== "sin_pago") continue;
     if (!(await repo.marcarAlerta(`${c.clave}:sin_pago`))) continue;
     await avisar(ROLES_TODOS, {
@@ -161,12 +212,15 @@ export async function calcularEstado(): Promise<EstadoVerificacion> {
     return { activa: false, conexion: { ultimoLatido: null, ok: false }, cobros: [], pagosSinVincular: [], noReconocidos: [] };
   }
 
-  await emparejarYAvisar();
+  await emparejarSiHaceFalta();
   const ahora = new Date();
   const v = ventanas(desde, ahora);
   const latido = await repo.obtenerUltimoLatido();
   const cobros: Cobro[] = agruparCobros(await repo.listarFilasBanco(v.cobros));
-  const libres = await repo.listarPagosLibres(v.pagos);
+  const excluidos = await repo.listarExclusiones(cobros.flatMap((c) => c.filas.map((f) => f.id)));
+  // Sin el límite móvil de ~4 días: un pago viejo sin vincular sigue a la vista hasta que se vincule o
+  // descarte. Solo se excluye lo anterior a la activación (candidatos ya filtra por hora).
+  const libres = await repo.listarPagosLibres(new Date(desde.getTime() - 3 * DIA_MS));
   const turno = await repo.inicioTurnoAbierto();
 
   const pagoIds = [...new Set(cobros.map((c) => c.pagoId).filter((x): x is number => x != null))];
@@ -176,7 +230,7 @@ export async function calcularEstado(): Promise<EstadoVerificacion> {
 
   const vistas: CobroVista[] = [];
   for (const c of cobros) {
-    const opciones = c.pagoId == null && !c.manual ? candidatos(c, libres) : [];
+    const opciones = c.pagoId == null && !c.manual ? candidatos(c, libres, excluidos) : [];
     const estado = estadoDe(c, opciones.length, ahora, latido);
     const confirmado = estado === "confirmado" || estado === "verificado_manual";
     // Los confirmados solo se muestran si son del turno abierto.

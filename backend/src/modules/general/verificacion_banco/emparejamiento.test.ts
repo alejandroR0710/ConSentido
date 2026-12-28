@@ -16,8 +16,14 @@ function cobro(p: Partial<Cobro> & { clave: string }): Cobro {
 }
 
 test("tipoDeModulo", () => {
-  for (const s of ["pedidos", "vales", "anticipos_talleres"]) assert.equal(tipoDeModulo(s), "distancia");
-  for (const s of ["migao", "talleres", null]) assert.equal(tipoDeModulo(s), "mostrador");
+  for (const s of ["pedidos", "vales", "anticipos_talleres"]) assert.equal(tipoDeModulo(null, s), "distancia");
+  for (const s of ["migao", "talleres", null]) assert.equal(tipoDeModulo(null, s), "mostrador");
+});
+
+test("tipoDeModulo: la entidad manda sobre el área", () => {
+  for (const e of ["pedido_abonos", "vales_cobro", "reserva_taller"]) assert.equal(tipoDeModulo(e, "migao"), "distancia");
+  assert.equal(tipoDeModulo("ventas", "migao"), "mostrador");
+  assert.equal(agruparCobros([fila({ id: 1, moduloSlug: "con_sentido", refEntidad: "pedido_abonos", refId: "a1" })])[0].tipo, "distancia");
 });
 
 test("agruparCobros", () => {

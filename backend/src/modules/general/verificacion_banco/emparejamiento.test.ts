@@ -78,3 +78,7 @@ test("pagoId heredado en repartos", () => {
   assert.equal(c.pagoId, 4);
   assert.equal(estadoDe(c, 0, min(20), null), "confirmado");
 });
+
+test("estadoDe vencido con una opción sin vincular es ambiguo, no sin_pago", () => {
+  assert.equal(estadoDe(cobro({ clave: "a" }), 1, min(16), min(15)), "ambiguo");
+});

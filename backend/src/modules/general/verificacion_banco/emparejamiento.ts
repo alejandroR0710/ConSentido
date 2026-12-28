@@ -98,7 +98,7 @@ export function emparejarAutomatico(cobros: Cobro[], pagos: PagoLibre[]): { cobr
 export function estadoDe(cobro: Cobro, opciones: number, ahora: Date, ultimoLatido: Date | null): EstadoCobro {
   if (cobro.manual) return "verificado_manual";
   if (cobro.pagoId != null) return "confirmado";
-  if (opciones > 1) return "ambiguo";
+  if (opciones >= 1) return "ambiguo";
   const transcurrido = (ahora.getTime() - cobro.createdAt.getTime()) / MIN_MS;
   if (transcurrido <= REGLAS[cobro.tipo].venceMin) return "esperando";
   if (!ultimoLatido || (ahora.getTime() - ultimoLatido.getTime()) / MIN_MS > SIN_CONEXION_MIN) return "sin_conexion";

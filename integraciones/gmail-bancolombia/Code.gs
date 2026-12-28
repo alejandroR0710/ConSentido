@@ -15,13 +15,17 @@ function leerAlerta(texto) {
   var t = sinAcentos_(texto || '').replace(/\s+/g, ' ');
   var m = /recibiste un pago de (.+?) por \$\s?([\d.,]+) en tu cuenta \*?(\d+).*? el (\d{1,2})\/(\d{1,2})\/(\d{4}) a las (\d{1,2}):(\d{2})/i.exec(t);
   if (!m) return null;
+  // Formato del banco: 30,200.00. Otro formato (p. ej. 30.200,00) va a no reconocidos, no se adivina.
+  if (!/^\d{1,3}(,\d{3})*(\.\d{2})?$/.test(m[2])) return null;
   var monto = parseFloat(m[2].replace(/,/g, ''));
-  if (!isFinite(monto)) return null;
+  if (!isFinite(monto) || monto <= 0 || monto >= 1e10) return null;
+  var cuenta = m[3].slice(-4);
+  if (!/^\d{4}$/.test(cuenta)) return null;
   var p = function (n) { return ('0' + n).slice(-2); };
   return {
-    pagador: m[1].trim(),
+    pagador: m[1].trim().slice(0, 160),
     monto: monto,
-    cuenta: m[3].slice(-4),
+    cuenta: cuenta,
     fechaPago: m[6] + '-' + p(m[5]) + '-' + p(m[4]) + ' ' + p(m[7]) + ':' + m[8]
   };
 }
@@ -57,7 +61,7 @@ function autenticidadOk(crudo) {
 }
 
 function extracto_(cuerpo) {
-  return String(cuerpo || '').replace(/\s+/g, ' ').replace(/llave\s+\S+/gi, 'llave ***').trim().slice(0, 300);
+  return String(cuerpo || '').replace(/\s+/g, ' ').replace(/llave\s+\S+/gi, 'llave ***').trim().slice(0, 400);
 }
 
 var ETIQUETAS = ['pos-enviado', 'pos-no-reconocido', 'pos-sospechoso', 'pos-ignorado'];
@@ -73,14 +77,29 @@ function esIgnorable(texto) {
   return false;
 }
 
-function idsEtiquetas_() {
-  var ids = {};
+// Ids de las etiquetas guardados en las propiedades del script (ahorra un Labels.list por minuto).
+// forzar = true los vuelve a buscar/crear (si un id guardado dejó de servir).
+function idsEtiquetas_(forzar) {
+  var props = PropertiesService.getScriptProperties();
+  if (!forzar) {
+    try {
+      var guardados = JSON.parse(props.getProperty('ETIQUETAS_IDS') || 'null');
+      if (guardados && ETIQUETAS.every(function (n) { return guardados[n]; })) return guardados;
+    } catch (err) { /* se recalculan */ }
+  }
+  var todas = {};
   var lista = Gmail.Users.Labels.list('me').labels || [];
-  lista.forEach(function (l) { ids[l.name] = l.id; });
+  lista.forEach(function (l) { todas[l.name] = l.id; });
+  var ids = {};
   ETIQUETAS.forEach(function (n) {
-    if (!ids[n]) ids[n] = Gmail.Users.Labels.create({ name: n }, 'me').id;
+    ids[n] = todas[n] || Gmail.Users.Labels.create({ name: n }, 'me').id;
   });
+  props.setProperty('ETIQUETAS_IDS', JSON.stringify(ids));
   return ids;
+}
+
+function asunto_(msg) {
+  return String(msg.getSubject() || '').slice(0, 200);
 }
 
 function listarIds_() {
@@ -111,7 +130,7 @@ function revisar() {
       var id = ids[i];
       var cuerpo = msg.getPlainBody();
       if (!autenticidadOk(msg.getRawContent())) {
-        noRec.push({ gmailId: id, asunto: msg.getSubject(), extracto: extracto_(cuerpo), motivo: 'autenticacion' });
+        noRec.push({ gmailId: id, asunto: asunto_(msg), extracto: extracto_(cuerpo), motivo: 'autenticacion' });
         marcas.push([id, 'pos-sospechoso']);
         continue;
       }
@@ -122,7 +141,7 @@ function revisar() {
       } else if (esIgnorable(cuerpo)) {
         marcas.push([id, 'pos-ignorado']);
       } else {
-        noRec.push({ gmailId: id, asunto: msg.getSubject(), extracto: extracto_(cuerpo), motivo: 'formato' });
+        noRec.push({ gmailId: id, asunto: asunto_(msg), extracto: extracto_(cuerpo), motivo: 'formato' });
         marcas.push([id, 'pos-no-reconocido']);
       }
     }
@@ -140,8 +159,17 @@ function revisar() {
       return { enviados: 0 };
     }
     // Etiqueta cada mensaje por separado: los que llegaron durante la ejecución no se tocan.
+    var refrescadas = false;
     for (var e = 0; e < marcas.length; e++) {
-      Gmail.Users.Messages.modify({ addLabelIds: [etq[marcas[e][1]]] }, 'me', marcas[e][0]);
+      try {
+        Gmail.Users.Messages.modify({ addLabelIds: [etq[marcas[e][1]]] }, 'me', marcas[e][0]);
+      } catch (err) {
+        if (refrescadas) throw err;
+        // Id guardado inválido (etiqueta borrada o renombrada): se buscan de nuevo y se reintenta.
+        refrescadas = true;
+        etq = idsEtiquetas_(true);
+        Gmail.Users.Messages.modify({ addLabelIds: [etq[marcas[e][1]]] }, 'me', marcas[e][0]);
+      }
     }
     return { enviados: pagos.length };
   } finally {
@@ -168,5 +196,5 @@ function doPost(e) {
 function instalar() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('revisar').timeBased().everyMinutes(1).create();
-  idsEtiquetas_();
+  idsEtiquetas_(true);
 }

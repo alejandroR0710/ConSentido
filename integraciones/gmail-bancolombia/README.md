@@ -37,6 +37,15 @@ que cada transferencia llegó de verdad.
 2. En Gmail aparecerán las etiquetas `pos-enviado`, `pos-no-reconocido`, `pos-sospechoso` y `pos-ignorado`. Los correos de pago ya enviados al POS quedan con `pos-enviado`.
 3. En el POS, en Caja, la verificación de banco debe mostrar la conexión activa (el programa avisa cada minuto aunque no haya pagos nuevos).
 4. En **Activadores** (reloj de la izquierda) debe haber uno que ejecuta `revisar` cada minuto.
+5. Al día siguiente de instalarlo, entre a **Ejecuciones** (menú de la izquierda) y mire que las
+   ejecuciones de `revisar` salgan como **Completada**. Si muchas salen con error o como
+   "límite excedido", avise antes de seguir confiando en la verificación.
+
+## Recomendado: que las alertas nunca caigan en spam
+
+En Gmail, busque `from:alertasynotificaciones@ayn.notificacionesbancolombia.com`, pulse el ícono de
+opciones de búsqueda > **Crear filtro** y marque **No enviar nunca a Spam**. Así ninguna alerta de
+pago se pierde en la carpeta de spam.
 
 ## Qué significan las etiquetas
 

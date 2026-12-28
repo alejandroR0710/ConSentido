@@ -1,0 +1,20 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { candidatosDePendiente, emparejarPendientes } from "./pendientes";
+import type { PagoLibre } from "./emparejamiento";
+
+// Día fijo, hora local de Colombia (-05:00).
+const t = (hora: string) => new Date(`2026-12-28T${hora}:00-05:00`);
+const pago = (id: number, monto: number, hora: string): PagoLibre => ({ id, saldo: monto, fechaPago: t(hora) });
+
+test("un pendiente y un pago del mismo monto en ventana → par", () => {
+  const r = emparejarPendientes([{ id: 1, montoBanco: 30200, creadoEn: t("11:58") }], [pago(7, 30200, "11:57")]);
+  assert.deepEqual(r.pares, [{ pendienteId: 1, pagoId: 7 }]);
+});
+test("dos pendientes del mismo monto y un pago → ninguno, ambos ambiguos", () => {
+  const r = emparejarPendientes([{ id: 1, montoBanco: 30200, creadoEn: t("11:58") }, { id: 2, montoBanco: 30200, creadoEn: t("11:59") }], [pago(7, 30200, "11:57")]);
+  assert.deepEqual(r.pares, []); assert.deepEqual(r.ambiguos.sort(), [1, 2]);
+});
+test("pago 31 min antes queda fuera de la ventana", () => {
+  assert.deepEqual(candidatosDePendiente({ montoBanco: 30200, creadoEn: t("12:00") }, [pago(7, 30200, "11:29")]), []);
+});

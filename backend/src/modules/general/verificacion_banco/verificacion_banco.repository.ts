@@ -173,3 +173,23 @@ export async function marcarAlerta(clave: string): Promise<boolean> {
   const r = await pool.query(`INSERT IGNORE INTO verificacion_banco_alertas (clave) VALUES ($1)`, [clave]);
   return r.rowCount > 0;
 }
+
+export async function obtenerPagos(
+  ids: number[],
+): Promise<{ id: number; pagador: string; fechaPago: Date }[]> {
+  if (ids.length === 0) return [];
+  const r = await pool.query(`SELECT id, pagador, fecha_pago FROM pagos_bancolombia WHERE id = ANY($1)`, [ids]);
+  return r.rows.map((p: any) => ({ id: Number(p.id), pagador: p.pagador, fechaPago: p.fecha_pago }));
+}
+
+/** Inicio del turno abierto (null si no hay turno abierto). */
+export async function inicioTurnoAbierto(): Promise<Date | null> {
+  const r = await pool.query(`SELECT abierto_en FROM turnos_caja WHERE estado = 'abierto' LIMIT 1`);
+  return r.rows[0]?.abierto_en ?? null;
+}
+
+export async function obtenerMontosPagos(ids: number[]): Promise<{ id: number; monto: number }[]> {
+  if (ids.length === 0) return [];
+  const r = await pool.query(`SELECT id, monto FROM pagos_bancolombia WHERE id = ANY($1)`, [ids]);
+  return r.rows.map((p: any) => ({ id: Number(p.id), monto: Number(p.monto) }));
+}

@@ -3,7 +3,7 @@
 
 var REMITENTE = 'alertasynotificaciones@ayn.notificacionesbancolombia.com';
 var DOMINIO_BANCO = 'notificacionesbancolombia.com';
-var BUSQUEDA = 'from:' + REMITENTE + ' newer_than:3d -label:pos-enviado -label:pos-no-reconocido -label:pos-sospechoso';
+var BUSQUEDA = 'from:' + REMITENTE + ' newer_than:3d -label:pos-enviado -label:pos-no-reconocido -label:pos-sospechoso -label:pos-ignorado';
 var MAX_LOTE = 200;
 
 function sinAcentos_(s) {
@@ -60,6 +60,39 @@ function extracto_(cuerpo) {
   return String(cuerpo || '').replace(/\s+/g, ' ').replace(/llave\s+\S+/gi, 'llave ***').trim().slice(0, 300);
 }
 
+var ETIQUETAS = ['pos-enviado', 'pos-no-reconocido', 'pos-sospechoso', 'pos-ignorado'];
+var FRASES_IGNORABLES = ['compraste', 'retiraste', 'transferiste', 'pagaste', 'enviaste'];
+
+// Alertas conocidas que no son pagos recibidos (compras, retiros, envíos): no se reportan.
+function esIgnorable(texto) {
+  var t = sinAcentos_(texto || '').replace(/\s+/g, ' ').toLowerCase();
+  if (/recibiste un pago de/.test(t)) return false;
+  for (var i = 0; i < FRASES_IGNORABLES.length; i++) {
+    if (t.indexOf(FRASES_IGNORABLES[i]) >= 0) return true;
+  }
+  return false;
+}
+
+function idsEtiquetas_() {
+  var ids = {};
+  var lista = Gmail.Users.Labels.list('me').labels || [];
+  lista.forEach(function (l) { ids[l.name] = l.id; });
+  ETIQUETAS.forEach(function (n) {
+    if (!ids[n]) ids[n] = Gmail.Users.Labels.create({ name: n }, 'me').id;
+  });
+  return ids;
+}
+
+function listarIds_() {
+  var ids = [], token;
+  do {
+    var r = Gmail.Users.Messages.list('me', { q: BUSQUEDA, maxResults: MAX_LOTE, pageToken: token });
+    (r.messages || []).forEach(function (m) { if (ids.length < MAX_LOTE) ids.push(m.id); });
+    token = r.nextPageToken;
+  } while (token && ids.length < MAX_LOTE);
+  return ids;
+}
+
 function revisar() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return { enviados: 0 };
@@ -67,36 +100,31 @@ function revisar() {
     var props = PropertiesService.getScriptProperties();
     var url = props.getProperty('POS_URL');
     var clave = props.getProperty('POS_CLAVE');
-    var hilos = GmailApp.search(BUSQUEDA, 0, 100);
-    var pagos = [], noRec = [], etiquetas = []; // etiquetas: [hilo, nombre]
-    var lbl = {
-      enviado: GmailApp.getUserLabelByName('pos-enviado') || GmailApp.createLabel('pos-enviado'),
-      noRec: GmailApp.getUserLabelByName('pos-no-reconocido') || GmailApp.createLabel('pos-no-reconocido'),
-      sosp: GmailApp.getUserLabelByName('pos-sospechoso') || GmailApp.createLabel('pos-sospechoso')
-    };
-    for (var i = 0; i < hilos.length; i++) {
-      var msgs = hilos[i].getMessages();
-      var hiloOk = true, destino = lbl.enviado;
-      for (var k = 0; k < msgs.length; k++) {
-        var msg = msgs[k];
-        if (msg.getFrom().toLowerCase().indexOf(REMITENTE) < 0) continue;
-        if (pagos.length >= MAX_LOTE || noRec.length >= MAX_LOTE) { hiloOk = false; break; }
-        var id = msg.getId();
-        var cuerpo = msg.getPlainBody();
-        if (!autenticidadOk(msg.getRawContent())) {
-          noRec.push({ gmailId: id, asunto: msg.getSubject(), extracto: extracto_(cuerpo), motivo: 'autenticacion' });
-          destino = lbl.sosp;
-          continue;
-        }
-        var a = leerAlerta(cuerpo);
-        if (a) {
-          pagos.push({ gmailId: id, pagador: a.pagador, monto: a.monto, cuenta: a.cuenta, fechaPago: a.fechaPago });
-        } else {
-          noRec.push({ gmailId: id, asunto: msg.getSubject(), extracto: extracto_(cuerpo), motivo: 'formato' });
-          if (destino !== lbl.sosp) destino = lbl.noRec;
-        }
+    var etq = idsEtiquetas_();
+    var ids = listarIds_();
+    var limite = new Date().getTime() - 3 * 24 * 3600 * 1000;
+    var pagos = [], noRec = [], marcas = []; // marcas: [idMensaje, nombreEtiqueta]
+    for (var i = 0; i < ids.length; i++) {
+      var msg = GmailApp.getMessageById(ids[i]);
+      if (msg.getFrom().toLowerCase().indexOf(REMITENTE) < 0) continue;
+      if (msg.getDate().getTime() < limite) continue;
+      var id = ids[i];
+      var cuerpo = msg.getPlainBody();
+      if (!autenticidadOk(msg.getRawContent())) {
+        noRec.push({ gmailId: id, asunto: msg.getSubject(), extracto: extracto_(cuerpo), motivo: 'autenticacion' });
+        marcas.push([id, 'pos-sospechoso']);
+        continue;
       }
-      if (hiloOk) etiquetas.push([hilos[i], destino]);
+      var a = leerAlerta(cuerpo);
+      if (a) {
+        pagos.push({ gmailId: id, pagador: a.pagador, monto: a.monto, cuenta: a.cuenta, fechaPago: a.fechaPago });
+        marcas.push([id, 'pos-enviado']);
+      } else if (esIgnorable(cuerpo)) {
+        marcas.push([id, 'pos-ignorado']);
+      } else {
+        noRec.push({ gmailId: id, asunto: msg.getSubject(), extracto: extracto_(cuerpo), motivo: 'formato' });
+        marcas.push([id, 'pos-no-reconocido']);
+      }
     }
     // Siempre se hace el POST, aunque no haya nada (latido).
     var resp = UrlFetchApp.fetch(url, {
@@ -108,10 +136,13 @@ function revisar() {
     });
     var codigo = resp.getResponseCode();
     if (codigo < 200 || codigo >= 300) {
-      console.error('POS respondió ' + codigo);
+      console.error('POS respondio ' + codigo);
       return { enviados: 0 };
     }
-    for (var e = 0; e < etiquetas.length; e++) etiquetas[e][0].addLabel(etiquetas[e][1]);
+    // Etiqueta cada mensaje por separado: los que llegaron durante la ejecución no se tocan.
+    for (var e = 0; e < marcas.length; e++) {
+      Gmail.Users.Messages.modify({ addLabelIds: [etq[marcas[e][1]]] }, 'me', marcas[e][0]);
+    }
     return { enviados: pagos.length };
   } finally {
     lock.releaseLock();
@@ -137,7 +168,5 @@ function doPost(e) {
 function instalar() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('revisar').timeBased().everyMinutes(1).create();
-  ['pos-enviado', 'pos-no-reconocido', 'pos-sospechoso'].forEach(function (n) {
-    if (!GmailApp.getUserLabelByName(n)) GmailApp.createLabel(n);
-  });
+  idsEtiquetas_();
 }

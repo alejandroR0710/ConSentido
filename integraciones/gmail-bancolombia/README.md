@@ -20,20 +20,21 @@ que cada transferencia llegó de verdad.
 4. Pulse la rueda dentada **Configuración del proyecto**:
    - En **Zona horaria** elija `(GMT-05:00) Bogotá` (America/Bogota).
    - En **Propiedades de la secuencia de comandos** añada tres propiedades: `POS_URL`, `POS_CLAVE` y `TOKEN_WEBAPP`, cada una con su valor. Guarde.
-5. Vuelva al **Editor**, elija la función `instalar` en la lista de arriba y pulse **Ejecutar**.
+5. En el menú de la izquierda, junto a **Servicios**, pulse **+**, elija **Gmail API** y pulse **Añadir**. (Es gratis; permite marcar cada correo por separado.)
+6. Vuelva al **Editor**, elija la función `instalar` en la lista de arriba y pulse **Ejecutar**.
    Google pedirá permisos (Gmail y conexión externa): pulse **Revisar permisos**, elija su cuenta,
    **Configuración avanzada** y **Ir a POS Bancolombia (no seguro)**, y luego **Permitir**. Esto es
    normal porque el programa es suyo.
-6. Pulse **Implementar** > **Nueva implementación** > tipo **Aplicación web**:
+7. Pulse **Implementar** > **Nueva implementación** > tipo **Aplicación web**:
    - **Ejecutar como:** Yo
    - **Quién tiene acceso:** Cualquier persona
    Pulse **Implementar** y copie la **URL de la aplicación web**.
-7. En el servidor del POS, ponga esa URL en `BANCOLOMBIA_SCRIPT_URL` y reinicie el servidor.
+8. En el servidor del POS, ponga esa URL en `BANCOLOMBIA_SCRIPT_URL` y reinicie el servidor.
 
 ## Cómo comprobar que funciona
 
 1. En el editor elija la función `revisar` y pulse **Ejecutar**. En **Registro de ejecución** no debe haber errores.
-2. En Gmail aparecerán las etiquetas `pos-enviado`, `pos-no-reconocido` y `pos-sospechoso`. Los correos de pago ya enviados al POS quedan con `pos-enviado`.
+2. En Gmail aparecerán las etiquetas `pos-enviado`, `pos-no-reconocido`, `pos-sospechoso` y `pos-ignorado`. Los correos de pago ya enviados al POS quedan con `pos-enviado`.
 3. En el POS, en Caja, la verificación de banco debe mostrar la conexión activa (el programa avisa cada minuto aunque no haya pagos nuevos).
 4. En **Activadores** (reloj de la izquierda) debe haber uno que ejecuta `revisar` cada minuto.
 
@@ -41,6 +42,7 @@ que cada transferencia llegó de verdad.
 
 - `pos-enviado`: pago leído y enviado al POS.
 - `pos-no-reconocido`: correo de Bancolombia con un formato que el programa no entiende; el POS lo muestra para revisarlo a mano.
+- `pos-ignorado`: alertas de Bancolombia que no son pagos recibidos (compras, retiros, envíos); no se reportan.
 - `pos-sospechoso`: el correo no pasó la verificación de que viene de Bancolombia; no se toma como pago.
 
 ## Si cambia algo

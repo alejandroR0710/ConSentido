@@ -34,3 +34,8 @@ test("autenticidadOk", () => {
   assert.equal(ctx.autenticidadOk(cab("dkim=fail header.i=@ayn.notificacionesbancolombia.com")), false);
   assert.equal(ctx.autenticidadOk(cab("dkim=pass header.i=@otrodominio.com")), false);
 });
+
+test("esIgnorable: compras sí, pago recibido no", () => {
+  assert.equal(ctx.esIgnorable("Compraste $50.000 en TIENDA X"), true);
+  assert.equal(ctx.esIgnorable(REAL), false);
+});

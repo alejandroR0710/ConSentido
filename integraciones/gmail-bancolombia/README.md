@@ -1,0 +1,49 @@
+# Programa de Gmail para las alertas de Bancolombia
+
+Este programa vive en la cuenta de Gmail que recibe las alertas de Bancolombia. Cada minuto
+revisa los correos de "recibiste un pago" y se los avisa al SistemaPOS, para que Caja compruebe
+que cada transferencia llegó de verdad.
+
+## Lo que necesita tener a mano
+
+- La cuenta de Gmail donde llegan las alertas de Bancolombia.
+- **POS_URL:** `https://sistemapos.consentidovelas.com/api/integraciones/bancolombia/pagos`
+- **POS_CLAVE:** la clave que está configurada en el servidor como `BANCOLOMBIA_SYNC_KEY`.
+- **TOKEN_WEBAPP:** una contraseña larga que usted inventa (mínimo 24 caracteres, letras y números).
+  La misma debe ir en el servidor como `BANCOLOMBIA_SCRIPT_TOKEN`.
+
+## Instalación paso a paso
+
+1. Entre a https://script.google.com con la cuenta de Gmail que recibe las alertas.
+2. Pulse **Nuevo proyecto**. Póngale de nombre "POS Bancolombia".
+3. Borre el texto que aparece en `Código.gs` y pegue todo el contenido del archivo `Code.gs` de esta carpeta. Pulse **Guardar**.
+4. Pulse la rueda dentada **Configuración del proyecto**:
+   - En **Zona horaria** elija `(GMT-05:00) Bogotá` (America/Bogota).
+   - En **Propiedades de la secuencia de comandos** añada tres propiedades: `POS_URL`, `POS_CLAVE` y `TOKEN_WEBAPP`, cada una con su valor. Guarde.
+5. Vuelva al **Editor**, elija la función `instalar` en la lista de arriba y pulse **Ejecutar**.
+   Google pedirá permisos (Gmail y conexión externa): pulse **Revisar permisos**, elija su cuenta,
+   **Configuración avanzada** y **Ir a POS Bancolombia (no seguro)**, y luego **Permitir**. Esto es
+   normal porque el programa es suyo.
+6. Pulse **Implementar** > **Nueva implementación** > tipo **Aplicación web**:
+   - **Ejecutar como:** Yo
+   - **Quién tiene acceso:** Cualquier persona
+   Pulse **Implementar** y copie la **URL de la aplicación web**.
+7. En el servidor del POS, ponga esa URL en `BANCOLOMBIA_SCRIPT_URL` y reinicie el servidor.
+
+## Cómo comprobar que funciona
+
+1. En el editor elija la función `revisar` y pulse **Ejecutar**. En **Registro de ejecución** no debe haber errores.
+2. En Gmail aparecerán las etiquetas `pos-enviado`, `pos-no-reconocido` y `pos-sospechoso`. Los correos de pago ya enviados al POS quedan con `pos-enviado`.
+3. En el POS, en Caja, la verificación de banco debe mostrar la conexión activa (el programa avisa cada minuto aunque no haya pagos nuevos).
+4. En **Activadores** (reloj de la izquierda) debe haber uno que ejecuta `revisar` cada minuto.
+
+## Qué significan las etiquetas
+
+- `pos-enviado`: pago leído y enviado al POS.
+- `pos-no-reconocido`: correo de Bancolombia con un formato que el programa no entiende; el POS lo muestra para revisarlo a mano.
+- `pos-sospechoso`: el correo no pasó la verificación de que viene de Bancolombia; no se toma como pago.
+
+## Si cambia algo
+
+- Si cambia el código, pegue el nuevo y haga **Implementar** > **Administrar implementaciones** > editar > **Nueva versión**.
+- Si cambia `TOKEN_WEBAPP`, cámbielo también en el servidor (`BANCOLOMBIA_SCRIPT_TOKEN`).

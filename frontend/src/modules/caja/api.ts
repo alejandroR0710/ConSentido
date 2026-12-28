@@ -127,6 +127,7 @@ export interface ResumenTurno {
   egresosEfectivo: number;
   ingresosBanco: number;
   egresosBanco: number;
+  verificacionBanco: { sinPago: number; sinVerificar: number };
 }
 
 export interface CategoriaGasto {

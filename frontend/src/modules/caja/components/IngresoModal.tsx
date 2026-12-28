@@ -484,6 +484,7 @@ export function IngresoModal({
                 },
           );
           yaRegistradoRef.current = true;
+          if (pago.metodoPago !== "efectivo") window.dispatchEvent(new Event("verificacion-banco:revisar"));
           setCobradoOk({ ventaMesaId: cuentaActual.venta.id, parteId: parteIdFinal });
           return;
         }
@@ -545,6 +546,7 @@ export function IngresoModal({
       // setResultado llegue a commitearse — si el modal se desmonta en el
       // medio, guardarComoMinimizado ya no debe guardar nada bajo este id.
       yaRegistradoRef.current = true;
+      if (pago.metodoPago !== "efectivo") window.dispatchEvent(new Event("verificacion-banco:revisar"));
       await onRegistrado?.(creado);
       setResultado(creado);
     } catch (err) {

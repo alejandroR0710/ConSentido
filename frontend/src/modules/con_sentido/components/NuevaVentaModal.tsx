@@ -214,6 +214,8 @@ export function NuevaVentaModal({ productos, onCerrar, onGuardar }: NuevaVentaMo
       };
 
       await onGuardar(venta);
+      // Cobro con parte por banco: el panel de verificación revisa Gmail ya.
+      if (pago.metodoPago !== "efectivo") window.dispatchEvent(new Event("verificacion-banco:revisar"));
       setCarrito([]);
       setBusqueda("");
       setPago({ metodoPago: "efectivo" });

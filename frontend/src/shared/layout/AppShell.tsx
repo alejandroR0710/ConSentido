@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet } from "react-router-dom";
+import { PanelVerificacionBanco } from "../../modules/caja/verificacionBanco/PanelVerificacionBanco";
 import { desbloquearAudio } from "../../modules/migao/beep";
 import { ComponenteAlarmaPedidos } from "../../modules/pedidos/components/ComponenteAlarmaPedidos";
 import { CuentasMinimizadasProvider } from "../cuentasMinimizadas/CuentasMinimizadasContext";
@@ -155,6 +156,7 @@ export function AppShell() {
         )}
         </div>
         <BarraMinimizados />
+        <PanelVerificacionBanco />
         </IngresosMinimizadosProvider>
       </CuentasMinimizadasProvider>
     </RefrescoProvider>

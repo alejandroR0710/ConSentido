@@ -556,6 +556,8 @@ export function MigaoPage() {
         montoRecibidoEfectivo: montoEnEfectivoItems > 0 ? montoRecibidoItems : undefined,
         ...(propinaItemsMonto > 0 ? { propina: propinaItemsMonto, propinaPorcentaje: propinaItemsPorcentaje } : {}),
       });
+      // Cobro con parte por banco: el panel de verificación revisa Gmail ya.
+      if (pagoItems.metodoPago !== "efectivo") window.dispatchEvent(new Event("verificacion-banco:revisar"));
       setModalPagarItemsAbierto(false);
       setCantidadesSeleccionadas({});
       const sufijoAlertas = resultado.alertasInventario.length > 0 ? ` ${resultado.alertasInventario.join(" ")}` : "";
@@ -655,6 +657,7 @@ export function MigaoPage() {
       );
       const sufijoAlertas =
         resultado.alertasInventario.length > 0 ? ` ${resultado.alertasInventario.join(" ")}` : "";
+      if (!esAdministrativo && pago.metodoPago !== "efectivo") window.dispatchEvent(new Event("verificacion-banco:revisar"));
       setMensaje(`Orden cobrada y cerrada. Total: ${formatMoney(resultado.total)}${sufijoAlertas}`);
       setPreguntaFacturaOrdenId(ordenSeleccionadaId);
       setDetalle(null);
@@ -906,6 +909,7 @@ export function MigaoPage() {
     setMensaje(null);
     try {
       let cuentaActual = cuenta;
+      let huboBanco = false;
       for (const parte of cuenta.partes) {
         const form = abonoForms[parte.id];
         if (!form || form.montoPagarAhora <= 0) continue;
@@ -930,7 +934,9 @@ export function MigaoPage() {
                 ...referenciaBancoPayload(form.pago),
               };
         cuentaActual = await migaoApi.registrarAbono(parte.id, input);
+        if (form.pago.metodoPago !== "efectivo") huboBanco = true;
       }
+      if (huboBanco) window.dispatchEvent(new Event("verificacion-banco:revisar"));
       setCuenta(cuentaActual);
       if (cuentaActual.ordenEstado === "cerrada") {
         const alertas = cuentaActual.alertasInventario ?? [];

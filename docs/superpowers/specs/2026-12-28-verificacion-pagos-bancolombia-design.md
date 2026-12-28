@@ -165,7 +165,7 @@ no se verifican ni se alertan (no inundar con históricos).
 - `POST …/verificacion-banco/vincular` `{pagoId, movimientoIds[]}` — vincular un pago a uno o
   varios ingresos por banco (resolver ambigüedades, pagos a distancia, pagos repartidos). Rechaza
   si la suma supera el saldo libre del pago o si algún ingreso ya tiene pago.
-- `POST …/verificacion-banco/desvincular` `{movimientoId}` — deshacer un vínculo hecho por error.
+- `POST …/verificacion-banco/desvincular` `{movimientoId}` — deshacer un vínculo hecho por error; el par (cobro, pago) queda en `pagos_bancolombia_exclusiones` para que el emparejamiento automático no lo vuelva a unir (vincular a mano sí puede, y borra la exclusión).
 - `POST …/verificacion-banco/manual` `{movimientoId, motivo}` — verificación manual.
 - `POST …/verificacion-banco/descartar` `{pagoId, motivo}` — el pago no corresponde a un cobro.
 - Permiso nuevo `general.caja.verificar_banco` para vincular, desvincular, verificar a mano y

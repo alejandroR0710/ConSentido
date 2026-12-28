@@ -7,6 +7,7 @@ import { encolarDeltaStock, programarEnvio } from "../../integracion_ecommerce/s
 import { listOrdenesAbiertas } from "../../migao/migao.repository";
 import { descomponerPago, exigirMontoRecibidoEfectivo, exigirReferenciaBanco } from "../../../shared/utils/pago-mixto";
 import { descomponerPorAreaYMetodo } from "../../../shared/utils/area-pago";
+import { calcularEstado } from "../verificacion_banco/verificacion_banco.service";
 import * as repo from "./caja.repository";
 import {
   AbrirTurnoInput,
@@ -81,6 +82,24 @@ export async function cerrarTurno(turnoId: string, input: CerrarTurnoInput) {
   );
 }
 
+/** Contadores de la verificación de transferencias para el cierre del turno.
+ *  Nunca rompe el resumen: si algo falla o la función está apagada, devuelve ceros. */
+async function contarVerificacionBancoDelTurno(movimientoIds: number[]) {
+  const ceros = { sinPago: 0, sinVerificar: 0 };
+  try {
+    const estado = await calcularEstado();
+    if (!estado.activa) return ceros;
+    const ids = new Set(movimientoIds);
+    const delTurno = estado.cobros.filter((c) => c.movimientoIds.some((id) => ids.has(Number(id))));
+    return {
+      sinPago: delTurno.filter((c) => c.estado === "sin_pago").length,
+      sinVerificar: delTurno.filter((c) => ["esperando", "ambiguo", "sin_conexion"].includes(c.estado)).length,
+    };
+  } catch {
+    return ceros;
+  }
+}
+
 export async function obtenerResumenTurno(turnoId: string) {
   const turno = await repo.getTurnoById(turnoId);
   if (!turno) throw Errors.notFound("Turno de caja no encontrado");
@@ -90,10 +109,12 @@ export async function obtenerResumenTurno(turnoId: string) {
   const saldoBanco = Number(turno.montoInicialBanco) + suma.ingresosBanco - suma.egresosBanco;
   const movimientos = await repo.listMovimientosPorTurno(turnoId);
   const ingresosPorArea = await repo.sumIngresosPorModuloTurno(turnoId);
+  const verificacionBanco = await contarVerificacionBancoDelTurno(movimientos.map((m: { id: number }) => Number(m.id)));
 
   return {
     turno,
     movimientos,
+    verificacionBanco,
     saldos: {
       efectivo: saldoEfectivo,
       banco: saldoBanco,

@@ -27,6 +27,7 @@ import { BotonImprimirMovimiento } from "../components/BotonImprimirMovimiento";
 import { EditarMovimientoHistoricoModal } from "../components/EditarMovimientoHistoricoModal";
 import { EgresoAcumuladoModal } from "../components/EgresoAcumuladoModal";
 import { resumenAReciboProps } from "../factura";
+import { InfoPagoBanco } from "../components/InfoPagoBanco";
 import { agruparPorArea, agruparPorEtiqueta, agruparPorEtiquetaConMetodo, labelMetodoPago, LABEL_POR_MODULO_SLUG } from "../moduloOrigen";
 
 const MESES = [
@@ -671,6 +672,7 @@ export function CajaHistorialPage() {
                                   </span>
                                 )}
                               </div>
+                              <InfoPagoBanco m={m} />
                               <div className="text-brand-ink/50 dark:text-brand-vanilla/50">
                                 {formatearHora(m.created_at)} · {labelMetodoPago(m)}
                                 {m.numero_factura && (

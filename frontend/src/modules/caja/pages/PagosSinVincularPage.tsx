@@ -11,7 +11,7 @@ import type { EstadoVerificacion, PendienteVista } from "../verificacionBanco/ti
 import { VincularPagoModal } from "../verificacionBanco/VincularPagoModal";
 
 type Pago = EstadoVerificacion["pagosSinVincular"][number];
-type Paso = "pagos" | "pendientes" | "ambiguos" | "sinPago" | "noReconocidos";
+type Paso = "pagos" | "pendientes" | "ambiguos" | "sinPago" | "noReconocidos" | "vinculados";
 
 // Más reciente primero; las fechas vienen en formato ordenable (ISO / AAAA-MM-DD HH:mm:ss).
 const recientePrimero = (a: string, b: string) => b.localeCompare(a);
@@ -63,7 +63,12 @@ export function PagosSinVincularPage() {
   );
   const noReconocidos = [...(estado?.noReconocidos ?? [])].sort((a, b) => recientePrimero(a.recibidoEn, b.recibidoEn));
 
-  const pasos: { id: Paso; titulo: string; cantidad: number }[] = [
+  // Historial: lo más reciente primero (por la hora del pago; los verificados a mano, por la del cobro).
+  const vinculados = [...(estado?.vinculados ?? [])].sort((a, b) =>
+    recientePrimero(a.pago?.fechaPago ?? a.createdAt, b.pago?.fechaPago ?? b.createdAt),
+  );
+
+  const pasos: { id: Paso; titulo: string; cantidad: number; alerta?: boolean }[] = [
     {
       id: "pagos",
       titulo: "Pagos recibidos sin cobro",
@@ -85,6 +90,7 @@ export function PagosSinVincularPage() {
       titulo: "Correos no reconocidos",
       cantidad: noReconocidos.length,
     },
+    { id: "vinculados", titulo: "Pagos vinculados", cantidad: vinculados.length, alerta: false },
   ];
 
   return (
@@ -120,7 +126,7 @@ export function PagosSinVincularPage() {
                   {t.titulo}
                   <span
                     className={`rounded-full px-2 text-xs font-semibold ${
-                      t.cantidad > 0
+                      t.cantidad > 0 && t.alerta !== false
                         ? "bg-amber-500 text-white"
                         : activo
                           ? "bg-white/20"
@@ -285,6 +291,51 @@ export function PagosSinVincularPage() {
                     </li>
                   ))}
                 </ul>
+              )}
+            </section>
+          )}
+          {paso === "vinculados" && (
+            <section>
+              <p className="mb-2 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
+                Transferencias que ya quedaron vinculadas a su cobro (últimas 24 horas).
+              </p>
+              {vinculados.length === 0 ? (
+                <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">Ninguno.</p>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-brand-vanilla-dark dark:border-brand-green-700">
+                  <table className="w-full text-sm">
+                    <thead className="text-left text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
+                      <tr>
+                        <th className="p-2">Pagador</th>
+                        <th className="p-2">Pagó</th>
+                        <th className="p-2">Hora del pago</th>
+                        <th className="p-2">Cobro</th>
+                        <th className="p-2">De qué</th>
+                        <th className="p-2">Registró</th>
+                      </tr>
+                    </thead>
+                    <tbody className="text-brand-ink dark:text-brand-vanilla">
+                      {vinculados.map((c) => (
+                        <tr key={c.clave} className="border-t border-brand-vanilla-dark dark:border-brand-green-700">
+                          <td className="p-2">
+                            {c.pago?.pagador ?? <span className="italic opacity-60">Verificado a mano</span>}
+                          </td>
+                          <td className="p-2">{c.pago ? formatoMonto(c.pago.monto) : "—"}</td>
+                          <td className="p-2">{c.pago ? formatoFechaHora(c.pago.fechaPago) : "—"}</td>
+                          <td className="p-2">
+                            {formatoMonto(c.monto)}
+                            <div className="text-xs opacity-60">{formatoFechaHora(c.createdAt)}</div>
+                          </td>
+                          <td className="p-2">
+                            {[c.detalle?.mesa, ...(c.detalle?.areas ?? [])].filter(Boolean).join(" · ") || "—"}
+                            {c.detalle?.motivo && <div className="text-xs italic opacity-60">“{c.detalle.motivo}”</div>}
+                          </td>
+                          <td className="p-2">{c.detalle?.usuario ?? "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </section>
           )}

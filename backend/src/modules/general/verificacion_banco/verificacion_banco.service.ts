@@ -27,14 +27,18 @@ export interface CobroVista {
   tipo: TipoCobro;
   estado: EstadoCobro;
   usuarioId: string | null;
-  pago: { id: number; pagador: string; fechaPago: string } | null;
+  pago: { id: number; pagador: string; fechaPago: string; monto: number } | null;
   opciones: { id: number; pagador: string; fechaPago: string }[];
+  /** Para los avisos: áreas del cobro, mesa (Migao), nota del cajero y quién lo registró. */
+  detalle: { areas: string[]; mesa: string | null; motivo: string | null; usuario: string | null };
 }
 
 export interface EstadoVerificacion {
   activa: boolean;
   conexion: { ultimoLatido: string | null; ok: boolean };
   cobros: CobroVista[];
+  /** Cobros con pago vinculado (o verificados a mano) de las últimas 24 h. */
+  vinculados: CobroVista[];
   pagosSinVincular: { id: number; pagador: string; monto: number; saldo: number; cuenta: string; fechaPago: string }[];
   noReconocidos: { gmailId: string; asunto: string; extracto: string; motivo: string; recibidoEn: string }[];
   pendientes: PendienteVista[];
@@ -205,6 +209,18 @@ async function emparejarYAvisarUnaVez(): Promise<void> {
   }
 }
 
+type DetalleMov = { modulo: string | null; motivo: string | null; usuario: string | null; mesa: string | null };
+
+function detalleDe(ds: (DetalleMov | undefined)[]): CobroVista["detalle"] {
+  const v = ds.filter((d): d is DetalleMov => d != null);
+  return {
+    areas: [...new Set(v.map((d) => d.modulo).filter((x): x is string => !!x))],
+    mesa: v.find((d) => d.mesa)?.mesa ?? null,
+    motivo: v.find((d) => d.motivo)?.motivo ?? null,
+    usuario: v.find((d) => d.usuario)?.usuario ?? null,
+  };
+}
+
 export async function calcularEstado(): Promise<EstadoVerificacion> {
   const { desde } = configBancolombia();
   if (!desde) {
@@ -212,6 +228,7 @@ export async function calcularEstado(): Promise<EstadoVerificacion> {
       activa: false,
       conexion: { ultimoLatido: null, ok: false },
       cobros: [],
+      vinculados: [],
       pagosSinVincular: [],
       noReconocidos: [],
       pendientes: [],
@@ -232,17 +249,17 @@ export async function calcularEstado(): Promise<EstadoVerificacion> {
   const pagoIds = [...new Set(cobros.map((c) => c.pagoId).filter((x): x is number => x != null))];
   const info = new Map((await repo.obtenerPagos(pagoIds)).map((p) => [p.id, p]));
   const libresPorId = new Map<number, PagoLibre & { pagador: string; cuenta: string }>(libres.map((p) => [p.id, p]));
+  const detalles = await repo.detallesDeMovimientos(cobros.flatMap((c) => c.filas.map((f) => f.id)));
   const iso = (d: Date) => d.toISOString();
 
   const vistas: CobroVista[] = [];
+  const vinculados: CobroVista[] = [];
   for (const c of cobros) {
     const opciones = c.pagoId == null && !c.manual ? candidatos(c, libres, excluidos) : [];
     const estado = estadoDe(c, opciones.length, ahora, latido);
     const confirmado = estado === "confirmado" || estado === "verificado_manual";
-    // Los confirmados solo se muestran si son del turno abierto.
-    if (confirmado && !(turno && c.createdAt >= turno)) continue;
     const pi = c.pagoId != null ? info.get(c.pagoId) : undefined;
-    vistas.push({
+    const vista: CobroVista = {
       clave: c.clave,
       movimientoIds: c.filas.map((f) => f.id),
       monto: c.monto,
@@ -250,13 +267,18 @@ export async function calcularEstado(): Promise<EstadoVerificacion> {
       tipo: c.tipo,
       estado,
       usuarioId: c.usuarioId,
-      pago: pi ? { id: pi.id, pagador: pi.pagador, fechaPago: iso(pi.fechaPago) } : null,
+      pago: pi ? { id: pi.id, pagador: pi.pagador, fechaPago: iso(pi.fechaPago), monto: pi.monto } : null,
       opciones: opciones.map((o) => ({
         id: o.id,
         pagador: libresPorId.get(o.id)?.pagador ?? "",
         fechaPago: iso(o.fechaPago),
       })),
-    });
+      detalle: detalleDe(c.filas.map((f) => detalles.get(f.id))),
+    };
+    // Historial: todos los vinculados de las últimas 24 h (los cobros confirmados solo del turno abierto).
+    if (confirmado) vinculados.push(vista);
+    if (confirmado && !(turno && c.createdAt >= turno)) continue;
+    vistas.push(vista);
   }
 
   const montos = new Map((await repo.obtenerMontosPagos(libres.map((p) => p.id))).map((p) => [p.id, p.monto]));
@@ -270,6 +292,7 @@ export async function calcularEstado(): Promise<EstadoVerificacion> {
       ok: !!latido && (ahora.getTime() - latido.getTime()) / 60000 <= SIN_CONEXION_MIN,
     },
     cobros: vistas,
+    vinculados,
     pagosSinVincular: libres.map((p) => ({
       id: p.id,
       pagador: p.pagador,

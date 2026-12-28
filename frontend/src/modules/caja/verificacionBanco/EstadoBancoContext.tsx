@@ -5,7 +5,7 @@ import { misPendientes } from "./pendientes";
 import type { EstadoVerificacion, PendienteVista } from "./tipos";
 
 const SONDEO_MS = 30_000;
-const SONDEO_MIOS_ACTIVOS_MS = 10_000;
+const SONDEO_MIOS_ACTIVOS_MS = 5_000;
 const OCULTAR_OK_MS = 30_000;
 
 interface Valor {
@@ -66,10 +66,14 @@ export function EstadoBancoProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const secMios = useRef(0);
-  const consultarMios = useCallback(async () => {
+  const revisandoMios = useRef(false);
+  const consultarMios = useCallback(async (revisar = false) => {
+    // Una sola revisión de Gmail en vuelo: si la anterior sigue, se salta este turno.
+    if (revisar && revisandoMios.current) return;
+    if (revisar) revisandoMios.current = true;
     const mi = ++secMios.current;
     try {
-      const r = await misPendientes();
+      const r = await misPendientes(revisar);
       // Una respuesta más vieja no pisa a una más nueva.
       if (mi === secMios.current) {
         setMios(r.pendientes);
@@ -77,6 +81,8 @@ export function EstadoBancoProvider({ children }: { children: ReactNode }) {
       }
     } catch {
       // Se conserva lo último.
+    } finally {
+      if (revisar) revisandoMios.current = false;
     }
   }, []);
 
@@ -101,17 +107,22 @@ export function EstadoBancoProvider({ children }: { children: ReactNode }) {
     };
   }, [consultar]);
 
-  // Mientras haya un cobro mío esperando o registrando, /mios se consulta más seguido (es una lectura barata).
+  // Mientras haya un cobro mío esperando o registrando, /mios se consulta cada 5 s y pide a Gmail
+  // revisar ya (el servidor limita a una revisión cada 4 s), para que el pago se vea al instante.
   const hayActivos = mios.some((p) => p.estado === "esperando" || p.estado === "registrando");
   useEffect(() => {
     if (!hayActivos) return;
-    const id = setInterval(() => void consultarMios(), SONDEO_MIOS_ACTIVOS_MS);
+    const id = setInterval(() => void consultarMios(true), SONDEO_MIOS_ACTIVOS_MS);
     return () => clearInterval(id);
   }, [hayActivos, consultarMios]);
 
   // Los "✅ Registrado" se ocultan solos a los 8 s.
   const idsOk = mios.filter((p) => p.estado === "registrado").map((p) => p.id);
   const clavesOk = idsOk.join("|");
+  // Un cobro recién registrado: se trae /estado ya para que el aviso verde del pago salga al instante.
+  useEffect(() => {
+    if (clavesOk) void consultarEstado(false);
+  }, [clavesOk, consultarEstado]);
   useEffect(() => {
     for (const id of clavesOk ? clavesOk.split("|").map(Number) : []) {
       if (timersOk.current.has(id)) continue;

@@ -43,6 +43,8 @@ export type ResultadoEjecucion = "registrado" | "revisar" | "no_disponible" | "p
 
 const MIN_MS = 60000;
 const DIA_MS = 24 * 60 * MIN_MS;
+/** Revisión rápida de Gmail desde /mios solo para cobros esperando de los últimos 20 min. */
+const REVISAR_RAPIDO_MAX_MIN = 20;
 const ALARMA_MIN = 15;
 const centavos = (n: number) => Math.round(n * 100);
 
@@ -561,7 +563,16 @@ export async function vistasDePendientes(libres: (PagoLibre & { pagador: string 
  * Pendientes del usuario: activos (esperando/registrando/revisar) y los registrados/cancelados en los
  * últimos 2 min (para mostrar el ✅ un momento). Solo requiere sesión: no depende de general.caja.ver.
  */
-export async function vistasDePendientesDeUsuario(usuarioId: string): Promise<PendienteVista[]> {
+export async function vistasDePendientesDeUsuario(usuarioId: string, revisar = false): Promise<PendienteVista[]> {
+  if (revisar && configBancolombia().desde) {
+    // Con un cobro propio esperando (reciente), se pide al script revisar Gmail ya: al volver, el pago
+    // que llegó ya quedó procesado y el cobro sale registrado en esta misma respuesta.
+    const esperandoPropios = await pRepo.listarPendientes({ estados: ["esperando"] });
+    const corteRevisar = Date.now() - REVISAR_RAPIDO_MAX_MIN * MIN_MS;
+    if (esperandoPropios.some((f) => f.usuarioId === usuarioId && f.creadoEn.getTime() >= corteRevisar)) {
+      await revisarGmailAhora();
+    }
+  }
   const activos = await pRepo.listarPendientes({ estados: ["esperando", "registrando", "revisar"] });
   const resueltos = await pRepo.listarPendientes({
     estados: ["registrado", "cancelado"],

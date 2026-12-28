@@ -30,7 +30,9 @@ export const crearPendiente = (input: {
 }) => conRefresco(apiFetch<PendienteVista>(BASE, { method: "POST", body: input }));
 
 /** `activa`: la verificación está encendida (si no, los cobros se registran normal). */
-export const misPendientes = () => apiFetch<{ activa: boolean; pendientes: PendienteVista[] }>(`${BASE}/mios`);
+/** `revisar`: con un cobro propio esperando, el servidor pide a Gmail revisar antes de responder. */
+export const misPendientes = (revisar = false) =>
+  apiFetch<{ activa: boolean; pendientes: PendienteVista[] }>(`${BASE}/mios${revisar ? "?revisar=1" : ""}`);
 
 export const elegirPagoPendiente = (id: number, pagoId: number) =>
   conRefresco(apiFetch<PendienteVista>(`${BASE}/${id}/elegir-pago`, { method: "POST", body: { pagoId } }));

@@ -266,10 +266,45 @@ export async function marcarAlerta(clave: string): Promise<boolean> {
 
 export async function obtenerPagos(
   ids: number[],
-): Promise<{ id: number; pagador: string; fechaPago: Date }[]> {
+): Promise<{ id: number; pagador: string; fechaPago: Date; monto: number }[]> {
   if (ids.length === 0) return [];
-  const r = await pool.query(`SELECT id, pagador, fecha_pago FROM pagos_bancolombia WHERE id = ANY($1)`, [ids]);
-  return r.rows.map((p: any) => ({ id: Number(p.id), pagador: p.pagador, fechaPago: p.fecha_pago }));
+  const r = await pool.query(`SELECT id, pagador, fecha_pago, monto FROM pagos_bancolombia WHERE id = ANY($1)`, [ids]);
+  return r.rows.map((p: any) => ({
+    id: Number(p.id),
+    pagador: p.pagador,
+    fechaPago: p.fecha_pago,
+    monto: Number(p.monto),
+  }));
+}
+
+/** Detalle de los movimientos para los avisos: área, nota, quién lo registró y la mesa (Migao). */
+export async function detallesDeMovimientos(
+  ids: number[],
+): Promise<Map<number, { modulo: string | null; motivo: string | null; usuario: string | null; mesa: string | null }>> {
+  const unicos = [...new Set(ids)];
+  if (unicos.length === 0) return new Map();
+  const r = await pool.query(
+    `SELECT mc.id, mo.nombre AS modulo, mc.motivo, u.nombre AS usuario, me.numero AS mesa_numero, o.nombre AS orden_nombre
+       FROM movimientos_caja mc
+       LEFT JOIN modulos mo ON mo.id = mc.modulo_origen_id
+       LEFT JOIN usuarios u ON u.id = mc.usuario_id
+       LEFT JOIN ventas v ON mc.referencia_entidad = 'ventas' AND v.id = mc.referencia_id
+       LEFT JOIN ordenes o ON o.id = v.orden_id
+       LEFT JOIN mesas me ON me.id = o.mesa_id
+      WHERE mc.id = ANY($1)`,
+    [unicos],
+  );
+  return new Map(
+    r.rows.map((f: any) => [
+      Number(f.id),
+      {
+        modulo: f.modulo ?? null,
+        motivo: f.motivo ? String(f.motivo).slice(0, 120) : null,
+        usuario: f.usuario ?? null,
+        mesa: f.mesa_numero != null ? `Mesa ${f.mesa_numero}` : f.orden_nombre ? String(f.orden_nombre) : null,
+      },
+    ]),
+  );
 }
 
 /** Inicio del turno abierto (null si no hay turno abierto). */

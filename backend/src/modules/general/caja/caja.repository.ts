@@ -632,15 +632,26 @@ const JOIN_PROVEEDOR_USUARIO_POR_MOVIMIENTO = `
        LEFT JOIN usuarios u ON u.id = mc.usuario_id
 `;
 
+// Pago de Bancolombia vinculado al movimiento (verificación de transferencias): quién pagó y cuándo.
+// movimiento_caja_id es UNIQUE en los vínculos, así que no duplica filas.
+const JOIN_PAGO_BANCO_POR_MOVIMIENTO = `
+       LEFT JOIN pagos_bancolombia_vinculos pbv ON pbv.movimiento_caja_id = mc.id
+       LEFT JOIN pagos_bancolombia pb ON pb.id = pbv.pago_id
+       LEFT JOIN verificacion_banco_manual vbm ON vbm.movimiento_caja_id = mc.id
+`;
+const COLS_PAGO_BANCO = `pb.pagador AS banco_pagador, pb.monto AS banco_pago_monto, pb.fecha_pago AS banco_fecha_pago,
+            pb.cuenta_ultimos4 AS banco_cuenta, (vbm.movimiento_caja_id IS NOT NULL) AS banco_verificado_manual`;
+
 export async function listMovimientosPorTurno(turnoId: string) {
   const result = await pool.query(
     `SELECT mc.*, m.slug AS modulo_origen_slug, cg.nombre AS categoria_gasto_nombre, f.numero AS numero_factura,
-            p.nombre AS proveedor_nombre, u.nombre AS usuario_nombre
+            p.nombre AS proveedor_nombre, u.nombre AS usuario_nombre, ${COLS_PAGO_BANCO}
        FROM movimientos_caja mc
        LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
        LEFT JOIN categorias_gasto cg ON cg.id = mc.categoria_gasto_id
        ${JOIN_FACTURA_POR_MOVIMIENTO}
        ${JOIN_PROVEEDOR_USUARIO_POR_MOVIMIENTO}
+       ${JOIN_PAGO_BANCO_POR_MOVIMIENTO}
       WHERE mc.turno_id = $1
       ORDER BY mc.created_at DESC`,
     [turnoId],
@@ -1031,12 +1042,13 @@ export async function actualizarCierreCalculado(
 export async function listMovimientosDelDia(fecha: string) {
   const result = await pool.query(
     `SELECT mc.*, m.slug AS modulo_origen_slug, cg.nombre AS categoria_gasto_nombre, f.numero AS numero_factura,
-            p.nombre AS proveedor_nombre, u.nombre AS usuario_nombre
+            p.nombre AS proveedor_nombre, u.nombre AS usuario_nombre, ${COLS_PAGO_BANCO}
        FROM movimientos_caja mc
        LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
        LEFT JOIN categorias_gasto cg ON cg.id = mc.categoria_gasto_id
        ${JOIN_FACTURA_POR_MOVIMIENTO}
        ${JOIN_PROVEEDOR_USUARIO_POR_MOVIMIENTO}
+       ${JOIN_PAGO_BANCO_POR_MOVIMIENTO}
       WHERE DATE_FORMAT(mc.created_at, '%Y-%m-%d') = $1
       ORDER BY mc.created_at ASC`,
     [fecha],

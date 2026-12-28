@@ -63,7 +63,7 @@ cobrosPendientesRouter.get(
     // `activa`: con la verificación apagada los formularios registran normal (sin "listo para verificación").
     ok(res, {
       activa: Boolean(configBancolombia().desde),
-      pendientes: await vistasDePendientesDeUsuario(req.auth!.usuarioId),
+      pendientes: await vistasDePendientesDeUsuario(req.auth!.usuarioId, req.query.revisar === "1"),
     });
   }),
 );

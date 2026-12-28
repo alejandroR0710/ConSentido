@@ -12,6 +12,7 @@ import { cajaApi, type CategoriaGasto, type ItemIngresoInput, type ModuloOrigenS
 import { useEdicionPendiente } from "../verificacionBanco/edicionPendiente";
 import { useEstadoBanco } from "../verificacionBanco/EstadoBancoContext";
 import { EstadoBancoIcono } from "../verificacionBanco/EstadoBancoIcono";
+import { InfoPagoBanco } from "../components/InfoPagoBanco";
 import type { EstadoVerificacion } from "../verificacionBanco/tipos";
 import { BotonFactura } from "../../migao/components/BotonFactura";
 import { migaoApi } from "../../migao/api";
@@ -573,6 +574,7 @@ export function CajaPage() {
                                       {m.motivo}
                                     </div>
                                   )}
+                                  <InfoPagoBanco m={m} />
                                   <div className="mt-1 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
                                     {formatearHora(m.created_at)}
                                     {m.numero_factura && (

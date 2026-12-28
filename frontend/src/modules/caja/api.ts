@@ -110,6 +110,12 @@ export interface MovimientoCaja {
   // Total. Se muestra en morado en Movimientos del turno, y se excluye de
   // los desgloses por área/categoría (ver moduloOrigen.ts).
   es_bolsillo: boolean;
+  // Pago de Bancolombia vinculado (verificación de transferencias); null si no tiene.
+  banco_pagador?: string | null;
+  banco_pago_monto?: string | number | null;
+  banco_fecha_pago?: string | null;
+  banco_cuenta?: string | null;
+  banco_verificado_manual?: number | boolean | null;
 }
 
 export interface IngresoPorArea {

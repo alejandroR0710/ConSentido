@@ -15,14 +15,18 @@ export interface CobroVista {
   tipo: TipoCobro;
   estado: EstadoCobro;
   usuarioId: string | null;
-  pago: { id: number; pagador: string; fechaPago: string } | null;
+  pago: { id: number; pagador: string; fechaPago: string; monto: number } | null;
   opciones: { id: number; pagador: string; fechaPago: string }[];
+  /** Áreas del cobro, mesa (Migao), nota del cajero y quién lo registró. */
+  detalle: { areas: string[]; mesa: string | null; motivo: string | null; usuario: string | null };
 }
 
 export interface EstadoVerificacion {
   activa: boolean;
   conexion: { ultimoLatido: string | null; ok: boolean };
   cobros: CobroVista[];
+  /** Cobros con pago vinculado (o verificados a mano) de las últimas 24 h. */
+  vinculados: CobroVista[];
   pagosSinVincular: {
     id: number;
     pagador: string;

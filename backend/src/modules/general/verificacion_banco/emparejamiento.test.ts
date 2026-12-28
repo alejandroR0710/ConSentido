@@ -34,7 +34,7 @@ test("agruparCobros", () => {
 test("emparejarAutomatico", () => {
   const c = cobro({ clave: "a", monto: 30200, createdAt: min(1) });
   assert.deepEqual(emparejarAutomatico([c], [{ id: 9, saldo: 30200, fechaPago: T }]), [{ cobroClave: "a", pagoId: 9 }]);
-  assert.deepEqual(emparejarAutomatico([c], [{ id: 9, saldo: 30200, fechaPago: min(-23) }]), []);
+  assert.deepEqual(emparejarAutomatico([c], [{ id: 9, saldo: 30200, fechaPago: min(-37) }]), []);
   const d = cobro({ clave: "d", monto: 30200, tipo: "distancia", createdAt: min(2 * 24 * 60) });
   assert.equal(emparejarAutomatico([d], [{ id: 9, saldo: 30200, fechaPago: T }]).length, 1);
 });

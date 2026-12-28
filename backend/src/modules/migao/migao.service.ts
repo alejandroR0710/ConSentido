@@ -10,6 +10,8 @@ import { programarEnvio as programarEnvioEcommerce } from "../integracion_ecomme
 import * as notificacionesService from "../general/notificaciones/notificaciones.service";
 import * as inventarioService from "./inventario.service";
 import * as repo from "./migao.repository";
+import { pendienteActivoDeOrden } from "../general/verificacion_banco/pendientes.repository";
+import type { EstadoPendiente } from "../general/verificacion_banco/pendientes.repository";
 import {
   AgregarItemInput,
   AsignarGruposProductoInput,
@@ -90,6 +92,13 @@ async function aplicarConsumoFaltanteAlCerrar(
     );
   }
   return alertas;
+}
+
+/** Mientras una cuenta espera su transferencia, el servidor no deja modificarla. */
+export async function asegurarSinPendiente(ordenId: string, estados: EstadoPendiente[]): Promise<void> {
+  if (await pendienteActivoDeOrden(ordenId, estados)) {
+    throw Errors.conflict("Esta cuenta está esperando una transferencia; cancela el pendiente para modificarla");
+  }
 }
 
 export async function listarCategorias() {
@@ -490,6 +499,7 @@ export async function agregarItem(
 ) {
   const orden = await repo.getOrdenById(ordenId);
   if (!orden) throw Errors.notFound("Orden no encontrada");
+  await asegurarSinPendiente(ordenId, ["esperando", "registrando"]);
   if (orden.estado === "cerrada" || orden.estado === "cancelada") {
     throw Errors.conflict("No se pueden agregar productos a una orden cerrada o cancelada");
   }
@@ -548,7 +558,8 @@ export async function agregarItem(
  * qué productoId le manden.
  */
 export async function agregarCargoParaLlevar(ordenId: string, input: AgregarItemInput, usuarioId: string) {
-  const producto = await repo.getProductoMigaoById(input.productoId);
+
+  await asegurarSinPendiente(ordenId, ["esperando", "registrando"]);  const producto = await repo.getProductoMigaoById(input.productoId);
   if (!producto || !producto.es_para_llevar) {
     throw Errors.badRequest('Este producto no está marcado como "para llevar"');
   }
@@ -567,6 +578,7 @@ export async function agregarCargoParaLlevar(ordenId: string, input: AgregarItem
 export async function editarItem(itemId: string, input: EditarItemInput, usuarioId: string) {
   const item = await repo.getItemById(itemId);
   if (!item) throw Errors.notFound("Ítem de orden no encontrado");
+  await asegurarSinPendiente(item.orden_id, ["esperando", "registrando"]);
   if (item.estado === "cancelado") throw Errors.conflict("Este ítem ya fue cancelado");
   if (item.estado === "servido") throw Errors.conflict("Este ítem ya fue servido, no se puede editar");
 
@@ -682,6 +694,7 @@ export async function editarItem(itemId: string, input: EditarItemInput, usuario
 export async function cambiarMesaOrden(ordenId: string, rolIds: number[], input: CambiarMesaInput) {
   const orden = await repo.getOrdenById(ordenId);
   if (!orden) throw Errors.notFound("Orden no encontrada");
+  await asegurarSinPendiente(ordenId, ["esperando", "registrando"]);
   if (orden.estado === "cerrada" || orden.estado === "cancelada") {
     throw Errors.conflict("No se puede cambiar la mesa de una orden cerrada o cancelada");
   }
@@ -1027,6 +1040,7 @@ export async function cerrarOrden(ordenId: string, input: CerrarOrdenInput, usua
 
     const orden = await repo.getOrdenById(ordenId, client, true);
     if (!orden) throw Errors.notFound("Orden no encontrada");
+    await asegurarSinPendiente(ordenId, ["esperando"]);
     if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada");
     if (orden.estado === "cancelada") throw Errors.conflict("Esta orden fue cancelada");
     await rechazarSiMesaDeTaller(orden.mesa_id, client);
@@ -1332,6 +1346,7 @@ export async function pagarItems(ordenId: string, input: PagarItemsInput, usuari
 
     const orden = await repo.getOrdenById(ordenId, client, true);
     if (!orden) throw Errors.notFound("Orden no encontrada");
+    await asegurarSinPendiente(ordenId, ["esperando"]);
     if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada");
     if (orden.estado === "cancelada") throw Errors.conflict("Esta orden fue cancelada");
     await rechazarSiMesaDeTaller(orden.mesa_id, client);
@@ -1594,7 +1609,8 @@ function calcularPartes<T extends { id: unknown; cantidad: string; precio_unitar
  * vez, así reabrir una orden en 'pagando' nunca la reparte de nuevo.
  */
 export async function iniciarCobro(ordenId: string, input: IniciarCobroInput, usuarioId: string) {
-  const yaExiste = await repo.getVentaAbiertaPorOrden(ordenId);
+
+  await asegurarSinPendiente(ordenId, ["esperando", "registrando"]);  const yaExiste = await repo.getVentaAbiertaPorOrden(ordenId);
   if (yaExiste) return repo.getCuentaPorOrden(ordenId);
 
   const client = await pool.connect();
@@ -1703,6 +1719,7 @@ export async function registrarAbono(parteId: string, input: RegistrarAbonoInput
     );
     if (parteResult.rowCount === 0) throw Errors.notFound("Parte de cuenta no encontrada");
     const parte = parteResult.rows[0];
+    await asegurarSinPendiente(parte.orden_id, ["esperando"]);
 
     const orden = await repo.getOrdenById(parte.orden_id, client, true);
     if (!orden) throw Errors.notFound("Orden no encontrada");
@@ -2002,6 +2019,7 @@ export async function cerrarCobroAdministrativo(
 
     const orden = await repo.getOrdenById(ordenId, client, true);
     if (!orden) throw Errors.notFound("Orden no encontrada");
+    await asegurarSinPendiente(ordenId, ["esperando", "registrando"]);
     if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada");
     if (orden.estado === "cancelada") throw Errors.conflict("Esta orden fue cancelada");
     await rechazarSiMesaDeTaller(orden.mesa_id, client);
@@ -2096,6 +2114,7 @@ export async function cancelarOrden(ordenId: string, usuarioId: string) {
 
     const orden = await repo.getOrdenById(ordenId, client, true);
     if (!orden) throw Errors.notFound("Orden no encontrada");
+    await asegurarSinPendiente(ordenId, ["esperando", "registrando"]);
     if (orden.estado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada y cobrada");
     if (orden.estado === "cancelada") throw Errors.conflict("Esta orden ya fue cancelada");
     // Misma guarda que cerrarOrden/pagarItems/cerrarCobroAdministrativo/

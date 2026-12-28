@@ -1350,6 +1350,33 @@ CREATE TABLE verificacion_banco_estado (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 INSERT INTO verificacion_banco_estado (id, ultimo_latido) VALUES (1, NULL);
 
+-- Cobros pendientes de verificación (ver migraciones/2026-12-29_cobros_pendientes_banco.sql)
+CREATE TABLE cobros_pendientes_banco (
+  id                 BIGINT AUTO_INCREMENT PRIMARY KEY,
+  clave_idempotencia VARCHAR(64) NOT NULL UNIQUE,
+  tipo               VARCHAR(20) NOT NULL,
+  referencia_id      VARCHAR(64) NULL,
+  payload            JSON NOT NULL,
+  monto_banco        DECIMAL(12,2) NOT NULL,
+  usuario_id         CHAR(36) NOT NULL,
+  rol_ids            JSON NOT NULL,
+  creado_en          DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  estado             VARCHAR(12) NOT NULL DEFAULT 'esperando',
+  pago_id            BIGINT NULL UNIQUE,
+  error              TEXT NULL,
+  movimiento_ids     JSON NULL,
+  resuelto_por       CHAR(36) NULL,
+  resuelto_en        DATETIME(6) NULL,
+  motivo             TEXT NULL,
+  alertado           TINYINT(1) NOT NULL DEFAULT 0,
+  extra              JSON NULL,
+  INDEX idx_cobros_pendientes_estado (estado, creado_en),
+  INDEX idx_cobros_pendientes_ref (referencia_id, estado),
+  FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
+  FOREIGN KEY (resuelto_por) REFERENCES usuarios(id),
+  FOREIGN KEY (pago_id) REFERENCES pagos_bancolombia(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
+
 -- ============================================================================
 -- 8. SEED MINIMO DE MODULOS
 -- ============================================================================

@@ -46,11 +46,9 @@ export function DetallePedidoPage() {
   const [modalAbonoAbierto, setModalAbonoAbierto] = useState(false);
   const [montoAbono, setMontoAbono] = useState(0);
   const [metodoAbono, setMetodoAbono] = useState<"efectivo" | "banco">("efectivo");
-  const [referenciaBancoAbono, setReferenciaBancoAbono] = useState("");
   const [guardandoAbono, setGuardandoAbono] = useState(false);
   const [errorAbono, setErrorAbono] = useState<string | null>(null);
 
-  const faltaReferenciaAbono = metodoAbono === "banco" && !/^[A-Za-z0-9]{4}$/.test(referenciaBancoAbono);
 
   async function cargar() {
     if (!id) return;
@@ -154,18 +152,16 @@ export function DetallePedidoPage() {
   }
 
   async function registrarAbono() {
-    if (!id || montoAbono <= 0 || faltaReferenciaAbono) return;
+    if (!id || montoAbono <= 0) return;
     setGuardandoAbono(true);
     setErrorAbono(null);
     try {
       await pedidosApi.registrarAbono(id, {
         monto: montoAbono,
         metodoPago: metodoAbono,
-        referenciaBanco: metodoAbono === "banco" ? referenciaBancoAbono.trim().toUpperCase() : undefined,
       });
       setModalAbonoAbierto(false);
       setMontoAbono(0);
-      setReferenciaBancoAbono("");
       await cargar();
     } catch (err) {
       setErrorAbono(err instanceof ApiError ? err.message : "No se pudo registrar el abono");
@@ -468,21 +464,10 @@ export function DetallePedidoPage() {
             <option value="efectivo">Efectivo</option>
             <option value="banco">Banco</option>
           </select>
-          {metodoAbono === "banco" && (
-            <>
-              <label className="mb-1 block text-xs font-medium">Últimos 4 de la transferencia</label>
-              <input
-                value={referenciaBancoAbono}
-                onChange={(e) => setReferenciaBancoAbono(e.target.value)}
-                maxLength={4}
-                className="mb-3 w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-2 text-sm text-brand-ink dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
-              />
-            </>
-          )}
           {errorAbono && <p className="mb-3 text-sm text-red-600">{errorAbono}</p>}
           <button
             onClick={registrarAbono}
-            disabled={guardandoAbono || montoAbono <= 0 || faltaReferenciaAbono}
+            disabled={guardandoAbono || montoAbono <= 0}
             className="w-full rounded-md bg-brand-green-700 px-4 py-2.5 font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
           >
             {guardandoAbono ? "Guardando..." : "Registrar abono"}

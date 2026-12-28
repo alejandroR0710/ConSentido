@@ -27,6 +27,8 @@
 
 ## Review Focus
 
+0. Dos transferencias del mismo valor el mismo minuto: nunca se emparejan solas (ambiguo) y, si se amarró el pago equivocado, `Cambiar pago` lo corrige o intercambia (Task 4 ruta, Task 6 UI).
+
 1. Doble clic / reintento de red en "Listo para verificación" → un solo pendiente (`clave_idempotencia UNIQUE` en Task 2; Task 4 devuelve la fila existente; Task 7 reusa la clave por formulario).
 2. Dos pendientes de $30.200 y un pago de $30.200 → ninguno se registra solo; ambos quedan 🔀 (prueba pura en Task 3).
 3. El servicio de registro lanza error (orden ya cerrada, sin turno) → pendiente `revisar`, pago sigue apartado, nada registrado (Task 4, revisión de código del bloque try/catch).
@@ -121,6 +123,8 @@ test("pago 31 min antes queda fuera de la ventana", () => {
   - `POST /:id/elegir-pago` `{ pagoId }` → `ejecutarPendiente(id, pagoId)` si el pago es candidato (ventana) o del mismo monto en las últimas 24 h y libre
   - `POST /:id/aprobar` `{ motivo }` (roles Root/Super Root/Cajero vía permiso `general.caja.verificar_banco`) → `ejecutarPendiente(id, null, {usuarioId, motivo})` + `avisarVerificacionManual`
   - `POST /:id/reintentar` (solo desde `revisar`, reusa `pago_id`)
+  - `POST /cambiar-pago` `{ movimientoId, pagoId }` (permiso `general.caja.verificar_banco`) — corrige qué pago quedó amarrado a un cobro ya registrado/confirmado (caso: dos transferencias del mismo valor el mismo minuto). `pagoId` debe tener el mismo monto en centavos que el cobro y fecha en las últimas 24 h. Si el pago está libre: en una transacción se quita el vínculo actual del cobro (todas sus filas, sin crear exclusión), se crea el nuevo, y el pago anterior queda libre. Si el pago está amarrado a OTRO cobro del mismo monto: se intercambian los dos vínculos en la misma transacción (`FOR UPDATE` sobre ambos pagos). Si el cobro venía de un pendiente, se actualiza `pago_id` del pendiente (y el del otro pendiente en el intercambio). Auditoría con el usuario y aviso a Root/Super Root (`Se cambió el pago de un cobro de $X: <pagador anterior> → <pagador nuevo>`).
+  - `GET /pagos-mismo-monto?movimientoId=` → pagos de las últimas 24 h con el mismo monto que el cobro: `{ id, pagador, fechaPago, cobroVinculado: { movimientoIds, etiqueta } | null }`.
   - `POST /:id/cancelar` `{ motivo? }` (creador o `general.caja.verificar_banco`); desde `revisar` libera `pago_id` (lo pone NULL)
 - `PendienteVista { id; tipo; referenciaId; montoBanco; creadoEn: string; estado; usuarioId; usuarioNombre; error; opciones: {id;pagador;fechaPago}[]; pago: {id;pagador;fechaPago} | null; etiqueta: string }` (etiqueta: `Ingreso`, `Mesa N`, `Venta Con Sentido`).
 
@@ -150,6 +154,7 @@ test("pago 31 min antes queda fuera de la ventana", () => {
 **Interfaces:**
 - `crearPendiente(input: { tipo: TipoPendiente; referenciaId?: string; payload: unknown; montoBanco: number; clave: string }): Promise<PendienteVista>`; `elegirPagoPendiente(id, pagoId)`, `aprobarPendiente(id, motivo)`, `reintentarPendiente(id)`, `cancelarPendiente(id, motivo?)`; todas disparan `verificacion-banco:revisar` al terminar.
 - `montoBancoDe(pago: MetodoPagoValor, total: number): number` — `mixto` → `pago.montoBanco`; `banco` → `total`; `efectivo` → 0.
+- `cambiarPagoDeCobro(movimientoId, pagoId)`, `pagosMismoMonto(movimientoId)`; en `EstadoBancoIcono` (cobros ✅ confirmados y ✅ registrados desde pendiente) agregar la acción **Cambiar pago** (solo `puedeVerificarBanco`): lista los pagos del mismo monto con pagador y hora, marcando los que ya están en otro cobro ("intercambiar con <etiqueta>"), y confirma antes de aplicar.
 - Chip: tocarlo abre `AccionesPendienteModal` (estado, error, opciones para elegir pago, aprobar a mano con motivo — solo `puedeVerificarBanco` —, reintentar si `revisar`, cancelar).
 
 - [ ] **Step 1:** Implementar. **Step 2:** `cd frontend && ./node_modules/.bin/tsc -b` limpio.

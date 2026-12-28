@@ -1,4 +1,5 @@
-import { pool } from "../../shared/db/pool";
+import { pool, PoolClient } from "../../shared/db/pool";
+import { pendienteActivoDeOrden } from "../general/verificacion_banco/pendientes.repository";
 import { AppError, Errors } from "../../shared/utils/app-error";
 import { descomponerPorAreaYMetodo } from "../../shared/utils/area-pago";
 import { descomponerPago, PagoInput } from "../../shared/utils/pago-mixto";
@@ -413,6 +414,13 @@ export async function obtenerFacturaVenta(ventaId: string) {
  * monto/descuento. Rechaza si ya se cobró algo de este carrito — editar una
  * parte ya pagada (aunque sea parcialmente) rompería lo que ya se facturó.
  */
+/** Mientras la cuenta espera su transferencia, no se toca su carrito de tienda. */
+async function asegurarSinPendienteOrden(ordenId: string, client: PoolClient): Promise<void> {
+  if (await pendienteActivoDeOrden(ordenId, ["esperando", "registrando"], client)) {
+    throw Errors.conflict("Esta cuenta está esperando una transferencia; cancela el pendiente para modificarla");
+  }
+}
+
 export async function vincularCarritoTienda(parteId: string, input: VincularCarritoTiendaInput, usuarioId: string) {
   const client = await pool.connect();
   try {
@@ -423,7 +431,7 @@ export async function vincularCarritoTienda(parteId: string, input: VincularCarr
     // dejando un carrito nuevo sobre una orden recién cancelada (hallazgo I2
     // de la revisión final).
     const parteResult = await client.query(
-      `SELECT cp.id, o.estado AS orden_estado
+      `SELECT cp.id, v.orden_id, o.estado AS orden_estado
          FROM migao_cuenta_partes cp
          JOIN ventas v ON v.id = cp.venta_id
          JOIN ordenes o ON o.id = v.orden_id
@@ -432,6 +440,7 @@ export async function vincularCarritoTienda(parteId: string, input: VincularCarr
       [parteId],
     );
     if (!parteResult.rowCount) throw Errors.notFound("Parte de cuenta no encontrada");
+    await asegurarSinPendienteOrden(parteResult.rows[0].orden_id as string, client);
     const ordenEstado = parteResult.rows[0].orden_estado as string;
     if (ordenEstado === "cerrada") throw Errors.conflict("Esta orden ya está cerrada");
     if (ordenEstado === "cancelada") throw Errors.conflict("Esta orden fue cancelada");
@@ -553,7 +562,7 @@ export async function quitarCarritoTienda(parteId: string, usuarioId: string) {
   try {
     await client.query("BEGIN");
     const parteResult = await client.query(
-      `SELECT cp.id, o.estado AS orden_estado
+      `SELECT cp.id, v.orden_id, o.estado AS orden_estado
          FROM migao_cuenta_partes cp
          JOIN ventas v ON v.id = cp.venta_id
          JOIN ordenes o ON o.id = v.orden_id
@@ -562,6 +571,7 @@ export async function quitarCarritoTienda(parteId: string, usuarioId: string) {
       [parteId],
     );
     if (!parteResult.rowCount) throw Errors.notFound("Parte de cuenta no encontrada");
+    await asegurarSinPendienteOrden(parteResult.rows[0].orden_id as string, client);
 
     const carrito = await repo.getCarritoTiendaPorParte(parteId, client);
     if (!carrito) throw Errors.notFound("Esta parte no tiene un carrito de tienda vinculado");

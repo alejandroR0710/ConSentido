@@ -26,6 +26,7 @@ import {
   type OrdenDetalle,
   type OrdenItem,
   type OrdenResumen,
+  type PagarItemsInput,
   type RegistrarAbonoInput,
 } from "../api";
 import { AREAS_MESA, areaDeMesa } from "../areas";
@@ -40,7 +41,18 @@ import { ResumenCuentasParte } from "../components/ResumenCuentasParte";
 import { BADGE_POR_ESTADO, BORDE_POR_ESTADO, ETIQUETA_POR_ESTADO, estadoAgregadoOrden } from "../estadoOrden";
 import { facturaAReciboProps } from "../factura";
 import { formatCantidad } from "../format";
+import type { EstadoPendiente, PendienteVista } from "../../caja/verificacionBanco/tipos";
 import { combinarMesasConOrdenes } from "../ocupacionMesas";
+import { useEdicionPendiente } from "../../caja/verificacionBanco/edicionPendiente";
+import { useEstadoBanco } from "../../caja/verificacionBanco/EstadoBancoContext";
+import {
+  cancelarPendiente,
+  crearClavero,
+  AVISO_YA_REGISTRADO,
+  crearPendienteConClavero,
+  montoBancoDe,
+  yaRegistradoORevision,
+} from "../../caja/verificacionBanco/pendientes";
 
 const POLL_MS = 8000;
 
@@ -58,8 +70,14 @@ export function MigaoPage() {
   // "Pago administrativo" (no genera ingreso en Caja General) es exclusivo de
   // Root/Super Root — Cajero cobra normal.
   const puedeAdministrativo = tieneAccesoTotal(usuario?.roles);
-  const { minimizadas, minimizar, restaurar, pendienteDeRestaurar, limpiarPendienteDeRestaurar } =
+  const { minimizadas, minimizar, restaurar, descartar, pendienteDeRestaurar, limpiarPendienteDeRestaurar } =
     useCuentasMinimizadas();
+  const { estado: estadoBanco, chips: chipsPendientes, verificacionActiva } = useEstadoBanco();
+  // Claves de idempotencia de los cobros "listo para verificación": una por cuenta/parte y acción;
+  // los reintentos del mismo cobro la reusan y se renueva si el cobro cambió o el intento fue cancelado.
+  const [clavero] = useState(crearClavero);
+  const [avisoPendiente, setAvisoPendiente] = useState<string | null>(null);
+  const [cancelandoPendiente, setCancelandoPendiente] = useState(false);
 
   const [ordenes, setOrdenes] = useState<OrdenResumen[]>([]);
   const [itemsActivos, setItemsActivos] = useState<ItemActivo[]>([]);
@@ -248,6 +266,7 @@ export function MigaoPage() {
     setOrdenSeleccionadaId(ordenId);
     setDetalle(null);
     setMensaje(null);
+    setAvisoPendiente(null);
     setError(null);
     setPago({ metodoPago: "efectivo" });
     setMontoRecibido(0);
@@ -548,14 +567,29 @@ export function MigaoPage() {
     setCobrandoItems(true);
     setErrorItems(null);
     try {
-      const resultado = await migaoApi.pagarItems(ordenSeleccionadaId, {
+      const cuerpoItems: PagarItemsInput = {
         unidades: Object.entries(cantidadesSeleccionadas)
           .filter(([, cantidad]) => cantidad > 0)
           .map(([itemId, cantidad]) => ({ itemId: Number(itemId), cantidad })),
         ...pagoItems,
         montoRecibidoEfectivo: montoEnEfectivoItems > 0 ? montoRecibidoItems : undefined,
         ...(propinaItemsMonto > 0 ? { propina: propinaItemsMonto, propinaPorcentaje: propinaItemsPorcentaje } : {}),
-      });
+      };
+      const montoBancoItems = montoBancoDe(pagoItems, totalSeleccionados + propinaItemsMonto);
+      if (verificacionActiva && montoBancoItems > 0) {
+        const pendienteItems = await crearPendienteConClavero(clavero, `items:${ordenSeleccionadaId}`, {
+          tipo: "migao_items",
+          referenciaId: ordenSeleccionadaId,
+          payload: cuerpoItems,
+          montoBanco: montoBancoItems,
+        });
+        setModalPagarItemsAbierto(false);
+        setCantidadesSeleccionadas({});
+        cerrarCobroTrasPendiente(ordenSeleccionadaId, montoBancoItems, pendienteItems.estado);
+        await cargarOrdenes();
+        return;
+      }
+      const resultado = await migaoApi.pagarItems(ordenSeleccionadaId, cuerpoItems);
       // Cobro con parte por banco: el panel de verificación revisa Gmail ya.
       if (pagoItems.metodoPago !== "efectivo") window.dispatchEvent(new Event("verificacion-banco:revisar"));
       setModalPagarItemsAbierto(false);
@@ -640,6 +674,20 @@ export function MigaoPage() {
     }
   }
 
+  /** Tras dejar un cobro "listo para verificación": se cierra la vista de cobro sin dejarla minimizada
+   *  (la cuenta queda con su ⏳ en la lista y bloqueada en el servidor hasta que llegue la transferencia). */
+  function cerrarCobroTrasPendiente(ordenId: string, montoBanco: number, estado: EstadoPendiente) {
+    descartar(ordenId);
+    setMensaje(
+      yaRegistradoORevision(estado)
+        ? AVISO_YA_REGISTRADO
+        : `⏳ Esperando la transferencia de ${formatMoney(montoBanco)}. La factura se imprime después desde el historial.`,
+    );
+    setDetalle(null);
+    setOrdenSeleccionadaId(null);
+    reiniciarDivision();
+  }
+
   async function cerrarYCobrar() {
     if (!ordenSeleccionadaId || pagoMixtoInvalido || faltaMontoRecibido || faltaReferencia) return;
     setCobrando(true);
@@ -649,12 +697,22 @@ export function MigaoPage() {
       const pagoConRecibido = esAdministrativo
         ? ({ metodoPago: "administrativo" } as const)
         : { ...pago, montoRecibidoEfectivo: montoEnEfectivoSimple > 0 ? montoRecibido : undefined };
-      const resultado = await migaoApi.cerrarOrden(
-        ordenSeleccionadaId,
-        pagoConRecibido,
-        descuentoPorcentaje > 0 ? descuentoPorcentaje : undefined,
-        propinaMonto > 0 ? { propina: propinaMonto, propinaPorcentaje, propinaMetodoPago } : undefined,
-      );
+      const descuentoCierre = descuentoPorcentaje > 0 ? descuentoPorcentaje : undefined;
+      const propinaCierre = propinaMonto > 0 ? { propina: propinaMonto, propinaPorcentaje, propinaMetodoPago } : undefined;
+      const montoBancoCierre = esAdministrativo ? 0 : montoBancoDe(pago, totalConDescuento + propinaMonto);
+      if (verificacionActiva && montoBancoCierre > 0) {
+        // Parte por banco: queda "listo para verificación" y se cobra al llegar la transferencia.
+        const pendienteCierre = await crearPendienteConClavero(clavero, `cerrar:${ordenSeleccionadaId}`, {
+          tipo: "migao_cerrar",
+          referenciaId: ordenSeleccionadaId,
+          payload: { dividir: false, ...pagoConRecibido, descuentoPorcentaje: descuentoCierre, ...propinaCierre },
+          montoBanco: montoBancoCierre,
+        });
+        cerrarCobroTrasPendiente(ordenSeleccionadaId, montoBancoCierre, pendienteCierre.estado);
+        await cargarOrdenes();
+        return;
+      }
+      const resultado = await migaoApi.cerrarOrden(ordenSeleccionadaId, pagoConRecibido, descuentoCierre, propinaCierre);
       const sufijoAlertas =
         resultado.alertasInventario.length > 0 ? ` ${resultado.alertasInventario.join(" ")}` : "";
       if (!esAdministrativo && pago.metodoPago !== "efectivo") window.dispatchEvent(new Event("verificacion-banco:revisar"));
@@ -910,6 +968,29 @@ export function MigaoPage() {
     try {
       let cuentaActual = cuenta;
       let huboBanco = false;
+      const totalAbono = (f: { montoPagarAhora: number; propina: number }) => f.montoPagarAhora + f.propina;
+      // Solo una parte por banco a la vez, y sola: cada transferencia espera su propio pendiente y
+      // la cuenta queda bloqueada mientras tanto (el efectivo se cobra antes).
+      const partesBanco = verificacionActiva
+        ? cuenta.partes.filter((parte) => {
+            const f = abonoForms[parte.id];
+            return f && f.montoPagarAhora > 0 && montoBancoDe(f.pago, totalAbono(f)) > 0;
+          })
+        : [];
+      if (partesBanco.length > 1) {
+        setError("Con varias transferencias, cobra cada parte por separado");
+        return;
+      }
+      if (
+        partesBanco.length === 1 &&
+        cuenta.partes.some((parte) => parte !== partesBanco[0] && (abonoForms[parte.id]?.montoPagarAhora ?? 0) > 0)
+      ) {
+        setError("Cobra primero las partes en efectivo");
+        return;
+      }
+      let pendienteCreado: number | null = null;
+      // El peor estado de los pendientes del abono (registrado/revisar = ya estaba hecho).
+      let estadoPendiente: EstadoPendiente = "esperando";
       for (const parte of cuenta.partes) {
         const form = abonoForms[parte.id];
         if (!form || form.montoPagarAhora <= 0) continue;
@@ -933,8 +1014,25 @@ export function MigaoPage() {
                 montoRecibidoEfectivo,
                 ...referenciaBancoPayload(form.pago),
               };
+        const montoBancoAbono = montoBancoDe(form.pago, totalAbono(form));
+        if (partesBanco.includes(parte)) {
+          const pendienteAbono = await crearPendienteConClavero(clavero, `abono:${parte.id}`, {
+            tipo: "migao_abono",
+            referenciaId: parte.id,
+            payload: input,
+            montoBanco: montoBancoAbono,
+          });
+          pendienteCreado = montoBancoAbono;
+          if (yaRegistradoORevision(pendienteAbono.estado)) estadoPendiente = pendienteAbono.estado;
+          continue;
+        }
         cuentaActual = await migaoApi.registrarAbono(parte.id, input);
         if (form.pago.metodoPago !== "efectivo") huboBanco = true;
+      }
+      if (pendienteCreado !== null) {
+        cerrarCobroTrasPendiente(ordenSeleccionadaId, pendienteCreado, estadoPendiente);
+        await cargarOrdenes();
+        return;
       }
       if (huboBanco) window.dispatchEvent(new Event("verificacion-banco:revisar"));
       setCuenta(cuentaActual);
@@ -961,7 +1059,51 @@ export function MigaoPage() {
     }
   }
 
+  // Cobros por banco esperando transferencia (míos + los del estado general si hay permiso).
+  const pendientesActivos = (() => {
+    const porId = new Map<number, PendienteVista>();
+    for (const p of [...(estadoBanco?.pendientes ?? []), ...chipsPendientes]) {
+      if (p.estado === "esperando" || p.estado === "registrando") porId.set(p.id, p);
+    }
+    return [...porId.values()].filter((p) => p.tipo.startsWith("migao_"));
+  })();
+  const pendienteDeLaOrden = (ordenId: string) => pendientesActivos.find((p) => p.ordenId === ordenId);
+
+  // "Editar" un cobro en revisar: se cancela el pendiente (queda desbloqueada) y se abre la cuenta para cobrarla de nuevo.
+  // El pendiente a editar espera a que carguen las órdenes para poder abrir la cuenta.
+  const [edicionEnEspera, setEdicionEnEspera] = useState<PendienteVista | null>(null);
+  useEdicionPendiente(["migao_cerrar", "migao_items", "migao_abono"], setEdicionEnEspera);
+  useEffect(() => {
+    if (!edicionEnEspera || loading) return;
+    const p = edicionEnEspera;
+    setEdicionEnEspera(null);
+    void (async () => {
+      try {
+        await cancelarPendiente(p.id, "Editado para volver a cobrar");
+        if (p.ordenId) await seleccionarOrden(p.ordenId);
+        setAvisoPendiente("Se canceló el pendiente; vuelve a cobrar la cuenta");
+        setMensaje("Se canceló el pendiente; vuelve a cobrar la cuenta");
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "No se pudo cancelar el pendiente");
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edicionEnEspera, loading]);
+
+  // ¿Qué haría cada botón? Si crearía un cobro pendiente, se llama "Listo para verificación".
+  const cierreEsPendiente =
+    verificacionActiva && !esAdministrativo && montoBancoDe(pago, totalConDescuento + propinaMonto) > 0;
+  const itemsEsPendiente =
+    verificacionActiva && montoBancoDe(pagoItems, totalSeleccionados + propinaItemsMonto) > 0;
+  const abonoEsPendiente =
+    verificacionActiva &&
+    (cuenta?.partes.some((parte) => {
+      const f = abonoForms[parte.id];
+      return Boolean(f && f.montoPagarAhora > 0 && montoBancoDe(f.pago, f.montoPagarAhora + f.propina) > 0);
+    }) ?? false);
+
   const ordenActual = ordenes.find((o) => o.id === ordenSeleccionadaId);
+  const pendienteActual = ordenSeleccionadaId ? pendienteDeLaOrden(ordenSeleccionadaId) : undefined;
   const mostrarCobro = ordenSeleccionadaId !== null;
   // Las órdenes de una mesa de Talleres nunca deben poder cobrarse por el
   // flujo normal de Migao (cerrarOrden/pagarItems) — ese dinero ya se cobró
@@ -1111,6 +1253,11 @@ export function MigaoPage() {
                           </div>
                         );
                       })()}
+                    {pendienteDeLaOrden(o.id) && (
+                      <div className="mt-1 inline-block rounded-full bg-amber-500 px-2 py-0.5 text-xs font-bold text-white">
+                        ⏳ Esperando transferencia {formatMoney(pendienteDeLaOrden(o.id)!.montoBanco)}
+                      </div>
+                    )}
                     {o.estado === "pendiente_entrega" && (
                       <div className="mt-1 inline-block rounded-full bg-purple-600 px-2 py-0.5 text-xs font-bold text-white">
                         Pendiente confirmación de entrega
@@ -1167,6 +1314,33 @@ export function MigaoPage() {
               </button>
             )}
           </h2>
+
+          {pendienteActual && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <span>
+                ⏳ Esperando la transferencia de {formatMoney(pendienteActual.montoBanco)}. La cuenta está bloqueada
+                hasta que llegue o se cancele el pendiente.
+              </span>
+              <button
+                disabled={cancelandoPendiente}
+                onClick={async () => {
+                  setCancelandoPendiente(true);
+                  setError(null);
+                  try {
+                    await cancelarPendiente(pendienteActual.id);
+                  } catch (err) {
+                    setError(err instanceof ApiError ? err.message : "No se pudo cancelar el pendiente");
+                  } finally {
+                    setCancelandoPendiente(false);
+                  }
+                }}
+                className="rounded-md border border-amber-600 px-2 py-1 text-xs font-semibold hover:bg-amber-100 disabled:opacity-60"
+              >
+                Cancelar pendiente
+              </button>
+            </div>
+          )}
+          {avisoPendiente && <p className="text-sm text-brand-green-700 dark:text-brand-vanilla">{avisoPendiente}</p>}
 
           {!detalle ? (
             <p className="text-sm text-brand-ink/60">Cargando detalle...</p>
@@ -1516,7 +1690,7 @@ export function MigaoPage() {
                     disabled={cobrando || pagoMixtoInvalido || faltaMontoRecibido || faltaReferencia}
                     className="w-full rounded-md bg-brand-green-700 px-3 py-3 text-base font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
                   >
-                    {cobrando ? "Cobrando..." : "Cobrar y cerrar orden"}
+                    {cobrando ? "Cobrando..." : cierreEsPendiente ? "Listo para verificación" : "Cobrar y cerrar orden"}
                   </button>
                 </>
               ) : (
@@ -1787,7 +1961,7 @@ export function MigaoPage() {
                             }
                             className="w-full rounded-md bg-brand-green-700 px-3 py-3 text-base font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
                           >
-                            {cobrando ? "Cobrando..." : "Registrar pago(s)"}
+                            {cobrando ? "Cobrando..." : abonoEsPendiente ? "Listo para verificación" : "Registrar pago(s)"}
                           </button>
                         </div>
                       )}
@@ -1809,7 +1983,7 @@ export function MigaoPage() {
                             }
                             className="w-full rounded-md bg-brand-green-700 px-3 py-3 text-base font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
                           >
-                            {cobrando ? "Cobrando..." : "Registrar pago(s)"}
+                            {cobrando ? "Cobrando..." : abonoEsPendiente ? "Listo para verificación" : "Registrar pago(s)"}
                           </button>
                         </>
                       )}
@@ -2039,7 +2213,7 @@ export function MigaoPage() {
             disabled={cobrandoItems || faltaMontoRecibidoItems || faltaReferenciaItems}
             className="w-full rounded-md bg-brand-green-700 px-4 py-3 font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
           >
-            {cobrandoItems ? "Cobrando..." : "Cobrar y generar factura"}
+            {cobrandoItems ? "Cobrando..." : itemsEsPendiente ? "Listo para verificación" : "Cobrar y generar factura"}
           </button>
         </Modal>
       )}

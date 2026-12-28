@@ -64,7 +64,6 @@ export function NuevoPedidoModal({ onCerrar, onCreado }: NuevoPedidoModalProps) 
   const [conAbono, setConAbono] = useState(false);
   const [montoAbono, setMontoAbono] = useState(0);
   const [metodoAbono, setMetodoAbono] = useState<"efectivo" | "banco">("efectivo");
-  const [referenciaBancoAbono, setReferenciaBancoAbono] = useState("");
 
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +75,6 @@ export function NuevoPedidoModal({ onCerrar, onCreado }: NuevoPedidoModalProps) 
 
   const lineasValidas = lineas.filter((l) => l.nombre.trim().length > 0 && l.cantidad > 0);
   const total = lineasValidas.reduce((acc, l) => acc + l.cantidad * l.precioUnitario, 0);
-  const faltaReferenciaAbono = conAbono && metodoAbono === "banco" && !/^[A-Za-z0-9]{4}$/.test(referenciaBancoAbono);
   // Cada línea reparte el pago (abono inicial y cualquier abono posterior) a
   // SU área (ver pedidos.service.ts::calcularPorcentajesPorArea) — sin
   // elegirla en TODAS las líneas no hay cómo crear el pedido. Mismo criterio
@@ -87,7 +85,7 @@ export function NuevoPedidoModal({ onCerrar, onCreado }: NuevoPedidoModalProps) 
     descripcion.trim().length > 0 &&
     lineasValidas.length > 0 &&
     !faltaAreaLineas &&
-    (!conAbono || (montoAbono > 0 && montoAbono <= total && !faltaReferenciaAbono));
+    (!conAbono || (montoAbono > 0 && montoAbono <= total));
 
   function actualizarLinea(key: number, cambios: Partial<LineaPedido>) {
     setLineas((actual) => actual.map((l) => (l.key === key ? { ...l, ...cambios } : l)));
@@ -123,7 +121,6 @@ export function NuevoPedidoModal({ onCerrar, onCreado }: NuevoPedidoModalProps) 
           ? {
               monto: montoAbono,
               metodoPago: metodoAbono,
-              referenciaBanco: metodoAbono === "banco" ? referenciaBancoAbono.trim().toUpperCase() : undefined,
             }
           : undefined,
       });
@@ -306,15 +303,6 @@ export function NuevoPedidoModal({ onCerrar, onCreado }: NuevoPedidoModalProps) 
                 <option value="efectivo">Efectivo</option>
                 <option value="banco">Banco</option>
               </select>
-              {metodoAbono === "banco" && (
-                <input
-                  value={referenciaBancoAbono}
-                  onChange={(e) => setReferenciaBancoAbono(e.target.value)}
-                  placeholder="Últimos 4 de la transferencia"
-                  maxLength={4}
-                  className={`${INPUT_CLASE_ANCHO_FIJO} w-48`}
-                />
-              )}
             </div>
           )}
         </div>

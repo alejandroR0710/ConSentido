@@ -143,8 +143,8 @@ const propinaSchema = {
 // que alcance para cubrir la parte en efectivo — acá solo se exige que venga
 // un número): cuánto entregó el cliente en efectivo, para poder calcular y
 // dejar registrado cuánto se le devolvió de vuelta.
-// Los cobros llevan además `referenciaBanco` (últimos 4 del ID de la
-// transferencia), obligatoria si algo va por banco — ver exigirReferenciaBanco.
+// Los cobros pueden llevar `referenciaBanco` (opcional: ya no se pide, el pago
+// por banco se verifica contra el correo de Bancolombia).
 const montoRecibidoEfectivoSchema = { montoRecibidoEfectivo: z.number().nonnegative().optional() };
 
 export const cerrarOrdenSchema = z.union([

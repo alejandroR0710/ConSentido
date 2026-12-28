@@ -60,9 +60,8 @@ export const crearPedidoSchema = z.object({
     .object({
       monto: z.number().positive(),
       metodoPago: z.enum(["efectivo", "banco"]),
-      // Obligatoria si metodoPago es "banco" — se valida en el service con
-      // exigirReferenciaBanco (regla global: todo pago recibido por banco
-      // necesita los últimos 4 del ID de la transferencia).
+      // Opcional (ya no se pide): el pago por banco se verifica contra el
+      // correo de Bancolombia.
       ...referenciaBancoSchema,
     })
     .optional(),

@@ -154,8 +154,8 @@ export interface EditarPedidoInput extends Partial<Omit<CrearPedidoInput, "items
 export interface RegistrarAbonoInput {
   monto: number;
   metodoPago: "efectivo" | "banco";
-  // Obligatoria si metodoPago es "banco" — últimos 4 del ID de la
-  // transferencia (regla global, ver SelectorMetodoPago.tsx).
+  // Opcional: ya no se pide (el pago por banco se verifica contra el correo
+  // de Bancolombia, ver SelectorMetodoPago.tsx).
   referenciaBanco?: string;
 }
 

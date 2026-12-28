@@ -1,14 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError } from "../../../shared/api/client";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { useCuentasMinimizadas } from "../../../shared/cuentasMinimizadas/CuentasMinimizadasContext";
 import { useIngresosMinimizados } from "../../../shared/ingresosMinimizados/IngresosMinimizadosContext";
-import { obtenerEstado, revisarAhora } from "./api";
+import { useEstadoBanco } from "./EstadoBancoContext";
 import { formatoHora, formatoMonto } from "./formato";
-import type { CobroVista, EstadoVerificacion } from "./tipos";
+import type { CobroVista } from "./tipos";
 
 const CLAVE_CERRADOS = "verificacion-banco:cerrados";
-const SONDEO_MS = 30_000;
 const REVISAR_MS = 4_000;
 const MAX_ESPERA_MS = 3 * 60_000;
 const VIGENCIA_MS = 15 * 60_000;
@@ -46,52 +44,19 @@ export function PanelVerificacionBanco() {
   const { usuario } = useAuth();
   const { minimizadas } = useCuentasMinimizadas();
   const { minimizados } = useIngresosMinimizados();
-  const hayBarra = minimizadas.length > 0 || minimizados.length > 0; // sube el panel por encima de la barra
-  const [estado, setEstado] = useState<EstadoVerificacion | null>(null);
+  const { estado, chips: chipsPendientes, consultarSoloEstado } = useEstadoBanco();
+  const hayBarra = minimizadas.length > 0 || minimizados.length > 0 || chipsPendientes.length > 0; // sube el panel por encima de la barra
   const [cerrados, setCerrados] = useState<string[]>(leerCerrados);
   const [ocultosOk, setOcultosOk] = useState<string[]>([]);
   const [ahora, setAhora] = useState(() => Date.now());
-  const enVuelo = useRef(false);
-  const pendiente = useRef(false);
-  const prohibido = useRef(false);
   const timersOk = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
-  const consultar = useCallback(async (fn: () => Promise<EstadoVerificacion>) => {
-    if (prohibido.current) return;
-    if (enVuelo.current) {
-      pendiente.current = true;
-      return;
-    }
-    enVuelo.current = true;
-    try {
-      setEstado(await fn());
-    } catch (err) {
-      // Sin permiso: se limpia y se deja de sondear. Otro error: se conserva lo último.
-      if (err instanceof ApiError && err.code === "FORBIDDEN") {
-        prohibido.current = true;
-        setEstado(null);
-      }
-    } finally {
-      enVuelo.current = false;
-      setAhora(Date.now());
-      if (pendiente.current && !prohibido.current) {
-        pendiente.current = false;
-        void consultar(revisarAhora);
-      }
-    }
-  }, []);
-
-  // Sondeo lento + evento para consulta inmediata.
+  // Reloj para la vigencia de los avisos.
   useEffect(() => {
-    void consultar(obtenerEstado);
-    const id = setInterval(() => void consultar(obtenerEstado), SONDEO_MS);
-    const alEvento = () => void consultar(revisarAhora);
-    window.addEventListener("verificacion-banco:revisar", alEvento);
-    return () => {
-      clearInterval(id);
-      window.removeEventListener("verificacion-banco:revisar", alEvento);
-    };
-  }, [consultar]);
+    setAhora(Date.now());
+    const id = setInterval(() => setAhora(Date.now()), 5_000);
+    return () => clearInterval(id);
+  }, [estado]);
 
   const propios = (estado?.activa ? estado.cobros : []).filter(
     (c) => c.tipo === "mostrador" && c.usuarioId === usuario?.id && !cerrados.includes(c.clave),
@@ -109,9 +74,9 @@ export function PanelVerificacionBanco() {
   // Sondeo rápido mientras haya cobros esperando.
   useEffect(() => {
     if (!hayEsperando) return;
-    const id = setInterval(() => void consultar(revisarAhora), REVISAR_MS);
+    const id = setInterval(() => consultarSoloEstado(true), REVISAR_MS);
     return () => clearInterval(id);
-  }, [hayEsperando, consultar]);
+  }, [hayEsperando, consultarSoloEstado]);
 
   // Los "llegó" se ocultan solos a los 8 s.
   const clavesOk = visibles

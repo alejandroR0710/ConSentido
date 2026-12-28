@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError } from "../../../shared/api/client";
 import { Modal } from "../../../shared/components/Modal";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { desvincular, verificarManual } from "./api";
-import { formatoMonto, puedeVerificarBanco } from "./formato";
-import type { CobroVista, EstadoCobro, EstadoVerificacion } from "./tipos";
+import { formatoHora, formatoMonto, puedeVerificarBanco } from "./formato";
+import { cambiarPagoDeCobro, pagosMismoMonto } from "./pendientes";
+import type { CobroVista, EstadoCobro, EstadoVerificacion, PagoMismoMonto } from "./tipos";
 import { VincularPagoModal } from "./VincularPagoModal";
 
 const ICONOS: Record<EstadoCobro, { icono: string; titulo: string }> = {
@@ -31,7 +32,11 @@ export function EstadoBancoIcono({ cobro, estado }: Props) {
   const [motivo, setMotivo] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [cambiando, setCambiando] = useState(false);
+  const [alternativas, setAlternativas] = useState<PagoMismoMonto[] | null>(null);
+  const [aCambiar, setACambiar] = useState<PagoMismoMonto | null>(null);
 
+  const movimientoId = cobro.movimientoIds[0];
   const { icono, titulo } = ICONOS[cobro.estado];
   // Si el cobro es ambiguo, sus pagos posibles van primero en la lista.
   const idsOpciones = new Set(cobro.opciones.map((o) => o.id));
@@ -44,9 +49,25 @@ export function EstadoBancoIcono({ cobro, estado }: Props) {
     setMenu(false);
     setEligiendoPago(false);
     setPidiendoMotivo(false);
+    setCambiando(false);
+    setAlternativas(null);
+    setACambiar(null);
     setMotivo("");
     setError(null);
   }
+
+  // Al entrar a "Cambiar pago" se cargan los pagos del mismo monto.
+  useEffect(() => {
+    if (!cambiando) return;
+    let activo = true;
+    setAlternativas(null);
+    pagosMismoMonto(movimientoId)
+      .then((r) => activo && setAlternativas(r))
+      .catch((err) => activo && setError(err instanceof ApiError ? err.message : "No se pudieron cargar los pagos"));
+    return () => {
+      activo = false;
+    };
+  }, [cambiando, movimientoId]);
 
   async function ejecutar(fn: () => Promise<unknown>) {
     setOcupado(true);
@@ -78,7 +99,7 @@ export function EstadoBancoIcono({ cobro, estado }: Props) {
         {icono}
       </button>
 
-      {menu && !eligiendoPago && !pagoElegido && (
+      {menu && !eligiendoPago && !pagoElegido && !cambiando && (
         <Modal titulo={`${icono} Transferencia de ${formatoMonto(cobro.monto)}`} onCerrar={cerrarTodo}>
           <p className="mb-3 text-sm text-brand-ink/70 dark:text-brand-vanilla/70">{titulo}</p>
           {cobro.pago && (
@@ -117,6 +138,11 @@ export function EstadoBancoIcono({ cobro, estado }: Props) {
                   Desvincular
                 </button>
               )}
+              {cobro.estado === "confirmado" && cobro.pago && (
+                <button className={clasesOpcion} onClick={() => setCambiando(true)}>
+                  Cambiar pago
+                </button>
+              )}
               {cobro.estado !== "verificado_manual" && cobro.estado !== "confirmado" && (
                 <button className={clasesOpcion} onClick={() => setPidiendoMotivo(true)}>
                   Verificar a mano
@@ -125,6 +151,46 @@ export function EstadoBancoIcono({ cobro, estado }: Props) {
             </div>
           )}
           {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+        </Modal>
+      )}
+
+      {menu && cambiando && (
+        <Modal titulo={`Cambiar pago · ${formatoMonto(cobro.monto)}`} onCerrar={cerrarTodo}>
+          {aCambiar ? (
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-brand-ink dark:text-brand-vanilla">
+                {aCambiar.cobroVinculado
+                  ? `Se intercambiarán los pagos: este cobro pasa a ${aCambiar.pagador} (${formatoHora(aCambiar.fechaPago)}) y "${aCambiar.cobroVinculado.etiqueta}" pasa a ${cobro.pago?.pagador ?? "este pago"}.`
+                  : `Este cobro pasará a ${aCambiar.pagador} (${formatoHora(aCambiar.fechaPago)}) y el pago actual quedará libre.`}
+              </p>
+              <button
+                disabled={ocupado}
+                onClick={() => void ejecutar(() => cambiarPagoDeCobro(cobro.movimientoIds[0], aCambiar.id))}
+                className="rounded-md bg-brand-green-600 px-4 py-2 font-semibold text-white hover:bg-brand-green-700 disabled:opacity-60"
+              >
+                {ocupado ? "Guardando..." : "Confirmar cambio"}
+              </button>
+              <button className="text-xs underline" onClick={() => setACambiar(null)}>
+                ← Volver
+              </button>
+            </div>
+          ) : alternativas === null ? (
+            <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">{error ?? "Cargando..."}</p>
+          ) : alternativas.length === 0 ? (
+            <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">No hay otros pagos del mismo valor.</p>
+          ) : (
+            <ul className="flex max-h-72 flex-col gap-2 overflow-y-auto">
+              {alternativas.map((a) => (
+                <li key={a.id}>
+                  <button className={clasesOpcion} onClick={() => setACambiar(a)}>
+                    {a.pagador} · {formatoHora(a.fechaPago)}
+                    {a.cobroVinculado && ` · intercambiar con ${a.cobroVinculado.etiqueta}`}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {error && alternativas !== null && <p className="mt-3 text-sm text-red-600">{error}</p>}
         </Modal>
       )}
 

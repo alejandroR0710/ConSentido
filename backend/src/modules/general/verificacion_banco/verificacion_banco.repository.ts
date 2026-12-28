@@ -74,6 +74,8 @@ export async function listarPagosLibres(
        LEFT JOIN pagos_bancolombia_vinculos v
               ON v.pago_id = p.id AND v.movimiento_caja_id IS NOT NULL
       WHERE p.descartado = 0 AND p.fecha_pago >= $1
+        AND NOT EXISTS (SELECT 1 FROM cobros_pendientes_banco cp
+                         WHERE cp.pago_id = p.id AND cp.estado <> 'cancelado')
       GROUP BY p.id, p.pagador, p.cuenta_ultimos4, p.fecha_pago, p.monto
      HAVING p.monto - COALESCE(SUM(v.monto), 0) > 0
       ORDER BY p.fecha_pago, p.id`,
@@ -228,8 +230,13 @@ export async function marcarManual(
   }
 }
 
-export async function descartarPago(pagoId: number, usuarioId: string, motivo: string): Promise<void> {
-  await pool.query(
+export async function descartarPago(
+  pagoId: number,
+  usuarioId: string,
+  motivo: string,
+  client: Pick<PoolClient, "query"> = pool,
+): Promise<void> {
+  await client.query(
     `UPDATE pagos_bancolombia SET descartado = 1, motivo_descarte = $2, descartado_por = $3 WHERE id = $1`,
     [pagoId, motivo.slice(0, 200), usuarioId],
   );
@@ -347,4 +354,140 @@ export async function saldoDePagoBloqueado(
 export async function nombreDeUsuario(usuarioId: string): Promise<string> {
   const r = await pool.query(`SELECT nombre FROM usuarios WHERE id = $1`, [usuarioId]);
   return r.rows[0]?.nombre ?? "Un usuario";
+}
+
+/** Hora actual de la base (las filas de movimientos_caja se fechan con el reloj de MySQL). */
+export async function ahoraDb(): Promise<Date> {
+  const r = await pool.query(`SELECT CURRENT_TIMESTAMP(6) AS ahora`);
+  return r.rows[0].ahora;
+}
+
+/** Filas de banco-ingreso creadas por el usuario desde `desde` (las del registro diferido de un pendiente). */
+export async function movimientosBancoDeUsuarioDesde(usuarioId: string, desde: Date): Promise<FilaBanco[]> {
+  const r = await pool.query(
+    `SELECT mc.id, mc.monto, mc.created_at, m.slug AS modulo_slug,
+            mc.referencia_entidad, mc.referencia_id, mc.usuario_id,
+            v.pago_id, (vm.movimiento_caja_id IS NOT NULL) AS manual
+       FROM movimientos_caja mc
+       LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
+       LEFT JOIN pagos_bancolombia_vinculos v ON v.movimiento_caja_id = mc.id
+       LEFT JOIN verificacion_banco_manual vm ON vm.movimiento_caja_id = mc.id
+      WHERE mc.tipo = 'ingreso' AND mc.metodo_pago = 'banco'
+        AND mc.usuario_id = $1 AND mc.created_at >= $2
+      ORDER BY mc.created_at, mc.id`,
+    [usuarioId, desde],
+  );
+  return r.rows.map((f: any) => ({
+    id: Number(f.id),
+    monto: Number(f.monto),
+    createdAt: f.created_at,
+    moduloSlug: f.modulo_slug ?? null,
+    refEntidad: f.referencia_entidad ?? null,
+    refId: f.referencia_id ?? null,
+    usuarioId: f.usuario_id ?? null,
+    pagoId: f.pago_id != null ? Number(f.pago_id) : null,
+    manual: Boolean(Number(f.manual)),
+  }));
+}
+
+/** Datos de los pagos con FOR UPDATE (en orden de id, para no cruzar bloqueos). */
+export async function pagosBloqueados(
+  client: PoolClient,
+  ids: number[],
+): Promise<Map<number, { id: number; pagador: string; monto: number; fechaPago: Date; descartado: boolean }>> {
+  const res = new Map<number, { id: number; pagador: string; monto: number; fechaPago: Date; descartado: boolean }>();
+  for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
+    const r = await client.query(
+      `SELECT id, pagador, monto, fecha_pago, descartado FROM pagos_bancolombia WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    const p = r.rows[0];
+    if (p) {
+      res.set(id, {
+        id,
+        pagador: p.pagador,
+        monto: Number(p.monto),
+        fechaPago: p.fecha_pago,
+        descartado: Boolean(Number(p.descartado)),
+      });
+    }
+  }
+  return res;
+}
+
+/** Movimientos (con vínculo vivo) amarrados al pago. */
+export async function movimientosDePago(client: Pick<PoolClient, "query">, pagoId: number): Promise<number[]> {
+  const r = await client.query(
+    `SELECT movimiento_caja_id FROM pagos_bancolombia_vinculos
+      WHERE pago_id = $1 AND movimiento_caja_id IS NOT NULL ORDER BY movimiento_caja_id`,
+    [pagoId],
+  );
+  return r.rows.map((v: any) => Number(v.movimiento_caja_id));
+}
+
+/**
+ * Pagos no descartados con el monto (centavos exactos o, si el monto tiene centavos, su redondeo a pesos:
+ * la transferencia llega en pesos enteros) y fecha_pago >= desde, con los movimientos a los que están
+ * amarrados y si los aparta un cobro pendiente no cancelado.
+ */
+export async function pagosDeMontoDesde(
+  monto: number,
+  desde: Date,
+): Promise<{ id: number; pagador: string; fechaPago: Date; movimientoIds: number[]; apartado: boolean }[]> {
+  const r = await pool.query(
+    `SELECT p.id, p.pagador, p.fecha_pago,
+            EXISTS (SELECT 1 FROM cobros_pendientes_banco cp
+                     WHERE cp.pago_id = p.id AND cp.estado <> 'cancelado') AS apartado
+       FROM pagos_bancolombia p
+      WHERE p.descartado = 0 AND p.fecha_pago >= $1 AND ROUND(p.monto * 100) IN ($2, $3)
+      ORDER BY p.fecha_pago, p.id`,
+    [desde, Math.round(monto * 100), Math.round(monto * 100) % 100 !== 0 ? Math.round(monto) * 100 : Math.round(monto * 100)],
+  );
+  const res = [];
+  for (const p of r.rows) {
+    const id = Number(p.id);
+    res.push({
+      id,
+      pagador: p.pagador,
+      fechaPago: p.fecha_pago,
+      movimientoIds: await movimientosDePago(pool, id),
+      apartado: Boolean(Number(p.apartado)),
+    });
+  }
+  return res;
+}
+
+/** Deja rastro en auditoria a nombre del usuario dado (acciones automáticas, sin request). */
+export async function auditar(
+  usuarioId: string | null,
+  accion: string,
+  entidad: string,
+  entidadId: string,
+  detalle: Record<string, unknown>,
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO auditoria (usuario_id, modulo_id, accion, entidad, entidad_id, detalle, ip)
+     VALUES ($1, NULL, $2, $3, $4, $5, NULL)`,
+    [usuarioId, accion, entidad, entidadId, JSON.stringify(detalle)],
+  );
+}
+
+export async function nombresDeUsuarios(ids: string[]): Promise<Map<string, string>> {
+  const unicos = [...new Set(ids)];
+  if (unicos.length === 0) return new Map();
+  const r = await pool.query(`SELECT id, nombre FROM usuarios WHERE id = ANY($1)`, [unicos]);
+  return new Map(r.rows.map((u: any) => [u.id as string, u.nombre as string]));
+}
+
+/** De los movimientos dados, los que ya tienen pago vinculado o verificación manual. */
+export async function movimientosResueltos(ids: number[]): Promise<Set<number>> {
+  const unicos = [...new Set(ids)];
+  if (unicos.length === 0) return new Set();
+  const r = await pool.query(
+    `SELECT movimiento_caja_id AS id FROM pagos_bancolombia_vinculos WHERE movimiento_caja_id = ANY($1)
+     UNION
+     SELECT movimiento_caja_id AS id FROM verificacion_banco_manual WHERE movimiento_caja_id = ANY($1)`,
+    [unicos],
+  );
+  return new Set(r.rows.map((f: any) => Number(f.id)));
 }

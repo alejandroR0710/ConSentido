@@ -51,6 +51,8 @@ export interface FormularioIngreso {
   pago: MetodoPagoValor;
   montoRecibido: number;
   motivo: string;
+  // Cobro pendiente (en revisar) que se estaba editando: al restaurar se sigue cancelando antes de enviar.
+  cancelarPendienteId?: number;
 }
 
 export interface IngresoMinimizado {

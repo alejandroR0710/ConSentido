@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../../../shared/api/client";
 import { Modal } from "../../../shared/components/Modal";
-import { descartarPago, obtenerEstado } from "../verificacionBanco/api";
+import { AccionesPendienteModal } from "../verificacionBanco/AccionesPendienteModal";
+import { descartarPago } from "../verificacionBanco/api";
+import { useEstadoBanco } from "../verificacionBanco/EstadoBancoContext";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { formatoFechaHora, formatoMonto, puedeVerificarBanco } from "../verificacionBanco/formato";
-import type { EstadoVerificacion } from "../verificacionBanco/tipos";
+import type { EstadoVerificacion, PendienteVista } from "../verificacionBanco/tipos";
 import { VincularPagoModal } from "../verificacionBanco/VincularPagoModal";
 
 type Pago = EstadoVerificacion["pagosSinVincular"][number];
@@ -16,32 +18,13 @@ const BOTON =
 export function PagosSinVincularPage() {
   const { usuario } = useAuth();
   const puedeActuar = puedeVerificarBanco(usuario?.roles);
-  const [estado, setEstado] = useState<EstadoVerificacion | null>(null);
+  const { estado } = useEstadoBanco();
+  const [accionando, setAccionando] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [vinculando, setVinculando] = useState<Pago | null>(null);
   const [descartando, setDescartando] = useState<Pago | null>(null);
   const [motivo, setMotivo] = useState("");
   const [guardando, setGuardando] = useState(false);
-
-  const cargar = useCallback(async () => {
-    try {
-      setEstado(await obtenerEstado());
-      setError(null);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "No se pudo cargar el estado de la verificación");
-    }
-  }, []);
-
-  useEffect(() => {
-    void cargar();
-    const id = setInterval(() => void cargar(), 30_000);
-    const alEvento = () => void cargar();
-    window.addEventListener("verificacion-banco:revisar", alEvento);
-    return () => {
-      clearInterval(id);
-      window.removeEventListener("verificacion-banco:revisar", alEvento);
-    };
-  }, [cargar]);
 
   async function descartar() {
     if (!descartando) return;
@@ -59,6 +42,11 @@ export function PagosSinVincularPage() {
     }
   }
 
+  // Los registrados con error (vincular/verificar a mano) siguen aquí hasta que su cobro tenga pago (o 3 días).
+  const pendientes: PendienteVista[] = (estado?.pendientes ?? []).filter(
+    (p) => p.estado !== "cancelado" && (p.estado !== "registrado" || p.sinVincular),
+  );
+  const pendienteAccionado = pendientes.find((p) => p.id === accionando) ?? null;
   const ambiguos = estado?.cobros.filter((c) => c.estado === "ambiguo") ?? [];
   const sinPago = estado?.cobros.filter((c) => c.estado === "sin_pago") ?? [];
 
@@ -124,6 +112,41 @@ export function PagosSinVincularPage() {
           </section>
 
           <section>
+            <h2 className="mb-2 font-medium text-brand-green-700 dark:text-brand-vanilla">Cobros pendientes de verificación</h2>
+            {pendientes.length === 0 ? (
+              <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">Ninguno.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {pendientes.map((p) => (
+                  <li
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand-vanilla-dark p-3 text-sm text-brand-ink dark:border-brand-green-700 dark:text-brand-vanilla"
+                  >
+                    <div>
+                      <div className="font-medium">
+                        {p.estado === "revisar" || p.estado === "registrado"
+                          ? "⚠️"
+                          : p.estado === "esperando" && p.opciones.length > 0
+                            ? "🔀"
+                            : "⏳"}{" "}
+                        {formatoMonto(p.montoBanco)} · {p.etiqueta}
+                      </div>
+                      <div className="text-xs text-brand-ink/70 dark:text-brand-vanilla/70">
+                        {p.usuarioNombre} · {formatoFechaHora(p.creadoEn)}
+                        {p.error && ` · ${p.error}`}
+                        {p.estado === "registrado" && " · vincúlalo desde Pagos recibidos sin cobro o Cobros sin pago"}
+                      </div>
+                    </div>
+                    <button className={BOTON} onClick={() => setAccionando(p.id)}>
+                      Acciones
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section>
             <h2 className="mb-2 font-medium text-brand-green-700 dark:text-brand-vanilla">Cobros con varios pagos posibles</h2>
             {ambiguos.length === 0 ? (
               <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">Ninguno.</p>
@@ -182,6 +205,8 @@ export function PagosSinVincularPage() {
           </section>
         </>
       )}
+
+      {pendienteAccionado && <AccionesPendienteModal pendiente={pendienteAccionado} onCerrar={() => setAccionando(null)} />}
 
       {vinculando && estado && (
         <VincularPagoModal

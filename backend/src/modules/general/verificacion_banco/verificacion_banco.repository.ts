@@ -74,6 +74,8 @@ export async function listarPagosLibres(
        LEFT JOIN pagos_bancolombia_vinculos v
               ON v.pago_id = p.id AND v.movimiento_caja_id IS NOT NULL
       WHERE p.descartado = 0 AND p.fecha_pago >= $1
+        AND NOT EXISTS (SELECT 1 FROM cobros_pendientes_banco cp
+                         WHERE cp.pago_id = p.id AND cp.estado <> 'cancelado')
       GROUP BY p.id, p.pagador, p.cuenta_ultimos4, p.fecha_pago, p.monto
      HAVING p.monto - COALESCE(SUM(v.monto), 0) > 0
       ORDER BY p.fecha_pago, p.id`,

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { candidatosDePendiente, emparejarPendientes } from "./pendientes";
-import type { PagoLibre } from "./emparejamiento";
+import { candidatosDePendiente, emparejarPendientes, filasDelRegistro } from "./pendientes";
+import type { FilaBanco, PagoLibre } from "./emparejamiento";
 
 // Día fijo, hora local de Colombia (-05:00).
 const t = (hora: string) => new Date(`2026-12-28T${hora}:00-05:00`);
@@ -25,4 +25,13 @@ test("pago 31 min antes queda fuera de la ventana", () => {
 test("un monto con centavos casa con el pago en pesos enteros (25712.5 → 25713)", () => {
   const c = candidatosDePendiente({ montoBanco: 25712.5, creadoEn: t("12:00") }, [pago(7, 25713, "11:59"), pago(8, 25712, "11:59")]);
   assert.deepEqual(c.map((x) => x.id), [7]);
+});
+test("con pago apartado, filas por debajo del monto (propina aparte) se aceptan; por encima, no", () => {
+  const fila = (id: number, monto: number): FilaBanco => ({
+    id, monto, createdAt: t("12:00"), moduloSlug: "migao", refEntidad: "ventas", refId: "v1",
+    usuarioId: "u1", pagoId: null, manual: false,
+  });
+  assert.deepEqual(filasDelRegistro([fila(1, 30000)], 33000, { tope: 33000 })?.map((f) => f.id), [1]);
+  assert.equal(filasDelRegistro([fila(1, 34000)], 33000, { tope: 33000 }), null);
+  assert.equal(filasDelRegistro([fila(1, 30000)], 33000), null);
 });

@@ -2,9 +2,8 @@ import { apiFetch } from "../../shared/api/client";
 
 // "mixto" no es un método real en la base (ver backend shared/utils/pago-mixto.ts):
 // es una comodidad de UI que el backend descompone en 1-2 movimientos ya con
-// método puro al guardar el ingreso en Caja. `referenciaBanco` solo lo exige
-// el backend cuando de verdad hay algo por banco (cajaService.registrarIngreso)
-// — mismo shape para el abono inicial (crearReserva) y el cobro del saldo
+// método puro al guardar el ingreso en Caja. `referenciaBanco` es opcional
+// (ya no se pide) — mismo shape para el abono inicial (crearReserva) y el cobro del saldo
 // final (cobrarSaldo), ver talleres.schema.ts::pagoSchema.
 export type PagoInput =
   | { metodoPago: "efectivo" | "banco"; monto: number; referenciaBanco?: string }

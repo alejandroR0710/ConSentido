@@ -75,7 +75,7 @@ export interface Venta {
   metodoPago: "efectivo" | "banco" | "mixto";
   montoEfectivo?: number;
   montoBanco?: number;
-  // Últimos 4 del ID de la transferencia (obligatorio si algo va por banco).
+  // Referencia de la transferencia: opcional, ya no se pide (ver SelectorMetodoPago.tsx).
   referenciaBanco?: string;
   fecha: string;
 }

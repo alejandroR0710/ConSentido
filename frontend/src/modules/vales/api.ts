@@ -36,8 +36,8 @@ export type PagoValeInput =
   | { metodoPago: "efectivo" | "banco"; monto: number }
   | { metodoPago: "mixto"; montoEfectivo: number; montoBanco: number };
 
-// Cobrar SÍ necesita referenciaBanco cuando hay banco de por medio — es un
-// ingreso (dinero que entra), al revés que crear un vale.
+// Cobrar acepta referenciaBanco (opcional, ya no se pide) — es un ingreso
+// (dinero que entra), al revés que crear un vale.
 export type CobrarValeInput =
   | { metodoPago: "efectivo" | "banco"; monto: number; referenciaBanco?: string }
   | { metodoPago: "mixto"; montoEfectivo: number; montoBanco: number; referenciaBanco?: string };

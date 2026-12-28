@@ -10,8 +10,8 @@ import * as conSentidoService from "../../con_sentido/con_sentido.service";
 import { registrarVentaSchema } from "../../con_sentido/con_sentido.schema";
 import { avisar, avisarVerificacionManual, hora, nombreCorto, pesos, ROLES_ADMIN, ROLES_TODOS } from "./avisos";
 import { configBancolombia } from "./config";
-import { agruparCobros, type FilaBanco, type PagoLibre } from "./emparejamiento";
-import { candidatosDePendiente, emparejarPendientes, montoCoincide } from "./pendientes";
+import { agruparCobros, candidatos, type FilaBanco, type PagoLibre } from "./emparejamiento";
+import { candidatosDePendiente, emparejarPendientes, filasDelRegistro, montoCoincide } from "./pendientes";
 import * as pRepo from "./pendientes.repository";
 import type { EstadoPendiente, PendienteFila, TipoPendiente } from "./pendientes.repository";
 import type { CrearPendienteInput } from "./pendientes.schema";
@@ -35,6 +35,8 @@ export interface PendienteVista {
   payload: unknown;
   /** Orden de Migao (la propia o la de la parte); null en Caja y Con Sentido. */
   ordenId: string | null;
+  /** Registrado con error (vincular/verificar a mano) cuyo cobro aún no tiene pago ni verificación. */
+  sinVincular: boolean;
 }
 
 export type ResultadoEjecucion = "registrado" | "revisar" | "no_disponible" | "pago_no_libre" | "tiene_pago";
@@ -177,6 +179,10 @@ export async function crearPendienteService(
       if (activo && activo.clave !== input.clave) {
         throw Errors.conflict("Esta cuenta ya tiene un cobro esperando transferencia");
       }
+      // Un cobro en revisión puede registrarse al reintentarlo: otro encima cobraría dos veces la cuenta.
+      if (await pRepo.pendienteActivoDeOrden(ordenId, ["revisar"], client)) {
+        throw Errors.conflict("Esta cuenta tiene un cobro en revisión; resuélvelo primero");
+      }
     }
     fila = await pRepo.crearPendiente(
       {
@@ -209,15 +215,18 @@ export async function crearPendienteService(
  * Corre dentro de la corrida única del emparejamiento: registra los pendientes cuyo pago llegó
  * (coincidencia única en las dos direcciones) y avisa una vez de los que llevan 15 min esperando.
  */
-export async function procesarPendientes(): Promise<void> {
+export async function procesarPendientes(desdeCobros?: Date): Promise<void> {
   const esperando = await pRepo.listarPendientes({ estados: ["esperando"] });
   if (esperando.length === 0) return;
 
   const masViejo = Math.min(...esperando.map((p) => p.creadoEn.getTime()));
   const libres = await repo.listarPagosLibres(new Date(masViejo - 30 * MIN_MS));
   const { pares } = emparejarPendientes(esperando, libres);
+  const disputados = pares.length > 0 && desdeCobros ? await pagosDeCobrosSinVincular(desdeCobros, libres) : new Set<number>();
   const registrados = new Set<number>();
   for (const par of pares) {
+    // El pago también le sirve a un cobro normal sin vincular: queda 🔀 para que la cajera elija.
+    if (disputados.has(par.pagoId)) continue;
     try {
       const r = await ejecutarPendiente(par.pendienteId, par.pagoId);
       if (r === "registrado" || r === "revisar") registrados.add(par.pendienteId);
@@ -239,6 +248,16 @@ export async function procesarPendientes(): Promise<void> {
   }
 }
 
+/** Pagos que son candidatos de algún cobro normal (ya registrado) sin pago ni verificación manual. */
+async function pagosDeCobrosSinVincular(desde: Date, libres: PagoLibre[]): Promise<Set<number>> {
+  const cobros = agruparCobros(await repo.listarFilasBanco(desde)).filter((c) => c.pagoId == null && !c.manual);
+  if (cobros.length === 0) return new Set();
+  const excluidos = await repo.listarExclusiones(cobros.flatMap((c) => c.filas.map((f) => f.id)));
+  const res = new Set<number>();
+  for (const c of cobros) for (const pago of candidatos(c, libres, excluidos)) res.add(pago.id);
+  return res;
+}
+
 // Pendientes que este proceso está registrando ahora (un `registrando` fuera de aquí quedó a medias).
 const enProceso = new Set<number>();
 
@@ -246,15 +265,50 @@ export function estaEnProceso(id: number): boolean {
   return enProceso.has(id);
 }
 
-/** Filas de banco del registro: el cobro (misma referencia y hora) por el monto exacto, o todas si suman exacto. */
-function filasDelRegistro(filas: FilaBanco[], montoBanco: number): FilaBanco[] | null {
-  const libres = filas.filter((f) => f.pagoId == null && !f.manual);
-  if (libres.length === 0) return null;
-  const m = centavos(montoBanco);
-  const exactos = agruparCobros(libres).filter((c) => centavos(c.monto) === m);
-  if (exactos.length === 1) return exactos[0].filas;
-  if (exactos.length === 0 && libres.reduce((s, f) => s + centavos(f.monto), 0) === m) return libres;
-  return null;
+/**
+ * Filas que se sabe que son de este registro por su referencia: la venta de Migao (y el lado de tienda
+ * de una venta combinada) o la referencia del ingreso de caja. null si no se conoce.
+ */
+async function referenciaDelRegistro(
+  p: PendienteFila,
+  resultado: unknown,
+): Promise<((f: FilaBanco) => boolean) | null> {
+  if (p.tipo === "caja_ingreso") {
+    const pl = p.payload as any;
+    if (!pl?.referenciaEntidad || pl?.referenciaId == null) return null;
+    const ent = String(pl.referenciaEntidad);
+    const ref = String(pl.referenciaId);
+    return (f) => f.refEntidad === ent && f.refId === ref;
+  }
+  let ventaId: string | null = null;
+  if (p.tipo === "migao_cerrar" || p.tipo === "migao_items") {
+    const v = (resultado as any)?.venta?.id;
+    ventaId = v != null ? String(v) : null;
+  } else if (p.tipo === "migao_abono" && p.referenciaId) {
+    ventaId = await pRepo.ventaDeParte(p.referenciaId);
+  }
+  if (!ventaId) return null;
+  return (f) => (f.refEntidad === "ventas" && f.refId === ventaId) || f.refEntidad === "con_sentido_ventas";
+}
+
+/**
+ * El servicio falló: ¿alcanzó a escribir el cobro? Cuentan solo las filas nuevas del usuario con la
+ * referencia esperada o cuyo cobro (misma referencia y hora) no pasa del monto por banco. Si no se
+ * pueden leer, se asume que sí (nunca dejar para reintentar algo que pudo quedar registrado).
+ */
+async function registroEscrito(p: PendienteFila, desde: Date): Promise<boolean> {
+  try {
+    const libres = (await repo.movimientosBancoDeUsuarioDesde(p.usuarioId, desde)).filter(
+      (f) => f.pagoId == null && !f.manual,
+    );
+    if (libres.length === 0) return false;
+    const deRef = await referenciaDelRegistro(p, null);
+    if (deRef && libres.some(deRef)) return true;
+    const m = centavos(p.montoBanco);
+    return agruparCobros(libres).some((c) => centavos(c.monto) <= m);
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -323,10 +377,7 @@ export async function ejecutarPendiente(
     } catch (err) {
       // Algunos servicios hacen COMMIT y luego fallan leyendo la respuesta: si ya escribió filas de
       // banco, el cobro SÍ quedó registrado y no puede quedar para reintentar (sería doble registro).
-      const escrito =
-        desde != null &&
-        (await repo.movimientosBancoDeUsuarioDesde(p.usuarioId, desde).catch(() => [{ pagoId: null, manual: false }]))
-          .some((f) => f.pagoId == null && !f.manual);
+      const escrito = desde != null && (await registroEscrito(p, desde));
       if (!escrito) {
         // Sin turno abierto, mesa ya cerrada, stock…: queda para revisar, el pago sigue apartado.
         await pRepo.actualizarPendiente(pool, id, {
@@ -350,29 +401,41 @@ export async function ejecutarPendiente(
     }
 
     // 3. Amarrar el pago (o la verificación manual) a las filas de banco que creó el registro.
-    let filas: FilaBanco[] | null = null;
+    let nuevas: FilaBanco[] | null = null;
+    let deReferencia: ((f: FilaBanco) => boolean) | null = null;
     try {
-      const nuevas = await repo.movimientosBancoDeUsuarioDesde(p.usuarioId, desde!);
-      const propias = ids ? nuevas.filter((f) => ids!.includes(f.id)) : [];
-      filas = filasDelRegistro(propias.length > 0 ? propias : nuevas, p.montoBanco);
+      const todas = await repo.movimientosBancoDeUsuarioDesde(p.usuarioId, desde!);
+      const propias = ids ? todas.filter((f) => ids!.includes(f.id)) : [];
+      nuevas = propias.length > 0 ? propias : todas;
+      deReferencia = await referenciaDelRegistro(p, resultado);
     } catch (err) {
       console.error("[verificacion_banco] no se pudieron leer las filas del registro", id, err);
     }
+    let filas: FilaBanco[] | null = null;
     let pagoFinal: number | null = null;
     let cerrado = false;
     for (let intento = 1; intento <= 3 && !cerrado; intento++) {
       pagoFinal = null;
+      filas = null;
       const c2 = await pool.connect();
       try {
         await c2.query("BEGIN");
-        await pRepo.obtenerPendienteBloqueado(c2, id);
+        const actual = await pRepo.obtenerPendienteBloqueado(c2, id);
+        if (actual?.estado !== "registrando") {
+          console.warn("[verificacion_banco] el pendiente ya no está en registrando al cerrarlo", id, actual?.estado);
+        }
+        // Con pago apartado se aceptan filas que suman menos (propina de Migao): lo que sobra queda en el pago.
+        const saldo = pago != null ? await repo.saldoDePagoBloqueado(c2, pago) : null;
+        const otro = pago != null ? await pRepo.pendienteDePago(c2, pago) : null;
+        const pagoUsable = !!saldo && !saldo.descartado && (!otro || otro.id === id);
+        filas = nuevas
+          ? filasDelRegistro(nuevas, p.montoBanco, { tope: pagoUsable ? saldo!.saldo : null, deReferencia })
+          : null;
         if (filas && aprobacion) {
           await repo.marcarManual(c2, filas.map((f) => f.id), aprobacion.usuarioId, aprobacion.motivo);
-        } else if (filas && pago != null) {
-          const saldo = await repo.saldoDePagoBloqueado(c2, pago);
-          const otro = await pRepo.pendienteDePago(c2, pago);
+        } else if (filas && pago != null && pagoUsable) {
           const total = filas.reduce((s, f) => s + centavos(f.monto), 0);
-          if (saldo && !saldo.descartado && centavos(saldo.saldo) >= total && (!otro || otro.id === id)) {
+          if (centavos(saldo!.saldo) >= total) {
             await repo.crearVinculos(c2, pago, filas, null);
             pagoFinal = pago;
           }
@@ -448,7 +511,13 @@ export async function vistasDePendientes(libres: (PagoLibre & { pagador: string 
     estados: ["registrado", "cancelado"],
     desde: new Date(Date.now() - DIA_MS),
   });
-  return armarVistas([...activos, ...recientes], libres);
+  // Registrados con error (vincular/verificar a mano) de los últimos 3 días: siguen a la vista en Pagos
+  // sin vincular hasta que su cobro tenga pago (armarVistas calcula `sinVincular`).
+  const vistos = new Set(recientes.map((f) => f.id));
+  const conError = (
+    await pRepo.listarPendientes({ estados: ["registrado"], desde: new Date(Date.now() - 3 * DIA_MS) })
+  ).filter((f) => f.error != null && !vistos.has(f.id));
+  return armarVistas([...activos, ...recientes, ...conError], libres);
 }
 
 /**
@@ -466,11 +535,13 @@ export async function vistasDePendientesDeUsuario(usuarioId: string): Promise<Pe
     ...activos.filter((f) => f.usuarioId === usuarioId),
     ...resueltos.filter((f) => f.usuarioId === usuarioId && f.resueltoEn != null && f.resueltoEn.getTime() >= corte),
   ];
-  // Con algún `esperando`, se cargan los pagos libres (con pagador) como en calcularEstado para ofrecer `opciones`.
+  // Con algún `esperando`, se cargan los pagos libres (con pagador) para ofrecer `opciones`: solo desde
+  // 30 min antes del más viejo (la ventana de candidatos), como procesarPendientes.
   let libres: (PagoLibre & { pagador: string })[] = [];
-  const { desde } = configBancolombia();
-  if (desde && propios.some((f) => f.estado === "esperando")) {
-    libres = await repo.listarPagosLibres(new Date(desde.getTime() - 3 * DIA_MS));
+  const esperando = propios.filter((f) => f.estado === "esperando");
+  if (configBancolombia().desde && esperando.length > 0) {
+    const masViejo = Math.min(...esperando.map((f) => f.creadoEn.getTime()));
+    libres = await repo.listarPagosLibres(new Date(masViejo - 30 * MIN_MS));
   }
   return armarVistas(propios, libres);
 }
@@ -490,6 +561,8 @@ async function armarVistas(
     (await repo.obtenerPagos(filas.map((f) => f.pagoId).filter((x): x is number => x != null))).map((p) => [p.id, p]),
   );
   const pagadores = new Map(libres.map((l) => [l.id, l.pagador ?? ""]));
+  const conError = filas.filter((f) => f.estado === "registrado" && f.error != null);
+  const resueltos = await repo.movimientosResueltos(conError.flatMap((f) => f.movimientoIds ?? []));
   const iso = (d: Date) => d.toISOString();
   return filas.map((f) => {
     // Un `registrando` reclamado hace más de 2 min (en cualquier proceso) quedó a medias: se muestra
@@ -512,6 +585,10 @@ async function armarVistas(
       etiqueta: etiquetaDe(f, mesas),
       payload: f.payload,
       ordenId: (f.referenciaId && ordenes.get(f.referenciaId)) || null,
+      sinVincular:
+        f.estado === "registrado" &&
+        f.error != null &&
+        (f.movimientoIds == null || f.movimientoIds.length === 0 || f.movimientoIds.some((m) => !resueltos.has(m))),
     };
   });
 }
@@ -568,12 +645,27 @@ export async function elegirPagoPendiente(
   const desde = new Date(Math.min(p.creadoEn.getTime() - 30 * MIN_MS, hace24h.getTime()));
   const pago = (await repo.listarPagosLibres(desde)).find((x) => x.id === pagoId);
   if (!pago) throw Errors.badRequest("Ese pago ya no está libre");
-  if (centavos(pago.saldo) !== centavos(p.montoBanco)) throw Errors.badRequest("Ese pago no es del mismo valor que el cobro");
+  if (!montoCoincide(pago.saldo, p.montoBanco)) throw Errors.badRequest("Ese pago no es del mismo valor que el cobro");
   const enVentana = candidatosDePendiente(p, [pago]).length === 1;
   if (!enVentana && pago.fechaPago < hace24h) throw Errors.badRequest("Ese pago es de hace más de 24 horas");
   const r = await ejecutarPendiente(id, pagoId, undefined, sinPago);
   exigirResultado(r);
   await auditarAccion(auth.usuarioId, "cobro_pendiente_elegir_pago", p, { pagoId, resultado: r });
+}
+
+/** Pagos libres del mismo valor que el pendiente: los de su ventana y los de las últimas 24 h. */
+export async function pagosLibresDePendiente(
+  id: number,
+  auth: { usuarioId: string; rolIds: number[] },
+): Promise<{ id: number; pagador: string; fechaPago: string }[]> {
+  const p = await pendienteOError(id);
+  await exigirCreadorOVerificador(p, auth);
+  const hace24h = new Date(Date.now() - DIA_MS);
+  const desde = new Date(Math.min(p.creadoEn.getTime() - 30 * MIN_MS, hace24h.getTime()));
+  return (await repo.listarPagosLibres(desde))
+    .filter((x) => montoCoincide(x.saldo, p.montoBanco))
+    .filter((x) => x.fechaPago >= hace24h || candidatosDePendiente(p, [x]).length === 1)
+    .map((x) => ({ id: x.id, pagador: x.pagador, fechaPago: x.fechaPago.toISOString() }));
 }
 
 async function auditarAccion(
@@ -756,14 +848,13 @@ export async function cambiarPagoDeCobro(movimientoId: number, pagoId: number, u
     const anterior = cobro.pagoId;
     if (anterior == null) throw Errors.badRequest("Ese cobro no tiene un pago vinculado");
     if (anterior === pagoId) throw Errors.badRequest("Ese pago ya es el del cobro");
-    const m = centavos(cobro.monto);
 
     const pagos = await repo.pagosBloqueados(client, [anterior, pagoId]);
     const nuevo = pagos.get(pagoId);
     const viejo = pagos.get(anterior);
     if (!nuevo) throw Errors.notFound("Pago no encontrado");
     if (nuevo.descartado) throw Errors.badRequest("Ese pago fue descartado");
-    if (centavos(nuevo.monto) !== m) throw Errors.badRequest("Ese pago no es del mismo valor que el cobro");
+    if (!montoCoincide(nuevo.monto, cobro.monto)) throw Errors.badRequest("Ese pago no es del mismo valor que el cobro");
     if (nuevo.fechaPago.getTime() < Date.now() - DIA_MS) {
       throw Errors.badRequest("Solo se puede cambiar por un pago de las últimas 24 horas");
     }
@@ -776,11 +867,11 @@ export async function cambiarPagoDeCobro(movimientoId: number, pagoId: number, u
       if (pendNuevo) throw Errors.badRequest("Ese pago está apartado por un cobro pendiente");
     } else {
       // Intercambio: los dos pagos y los dos cobros deben ser del mismo valor, cada pago en un solo cobro.
-      if (!viejo || centavos(viejo.monto) !== m) {
+      if (!viejo || !montoCoincide(viejo.monto, cobro.monto)) {
         throw Errors.badRequest("Solo se pueden intercambiar pagos del mismo valor que el cobro");
       }
       const g = await cobroDePago(client, pagoId);
-      if (!g || centavos(g.monto) !== m || g.filas.length !== movsNuevo.length) {
+      if (!g || !montoCoincide(viejo.monto, g.monto) || !montoCoincide(nuevo.monto, g.monto) || g.filas.length !== movsNuevo.length) {
         throw Errors.badRequest("Ese pago está amarrado a un cobro de otro valor; no se puede intercambiar");
       }
       otro = g;

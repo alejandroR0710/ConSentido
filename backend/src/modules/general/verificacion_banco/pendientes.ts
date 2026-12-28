@@ -1,4 +1,4 @@
-import type { PagoLibre } from "./emparejamiento";
+import { agruparCobros, type FilaBanco, type PagoLibre } from "./emparejamiento";
 
 const MIN_MS = 60000;
 const ANTES_MIN = 30;
@@ -56,4 +56,32 @@ export function emparejarPendientes(
     }
   }
   return { pares, ambiguos };
+}
+
+/**
+ * Filas de banco que escribió el registro de un pendiente:
+ * - el cobro (misma referencia y hora) por el monto exacto, o todas las libres si suman exacto;
+ * - con un pago apartado (`tope` = su saldo), también las filas libres que suman menos que el monto
+ *   del pendiente (la propina de Migao va a migao_propinas, no a caja): lo que sobra queda en el pago.
+ *   Si se conoce la referencia del registro (`deReferencia`), solo cuentan las filas con esa referencia.
+ * null si no se puede saber con certeza.
+ */
+export function filasDelRegistro(
+  filas: FilaBanco[],
+  montoBanco: number,
+  opts: { tope?: number | null; deReferencia?: ((f: FilaBanco) => boolean) | null } = {},
+): FilaBanco[] | null {
+  const libres = filas.filter((f) => f.pagoId == null && !f.manual);
+  if (libres.length === 0) return null;
+  const m = centavos(montoBanco);
+  const suma = (fs: FilaBanco[]) => fs.reduce((s, f) => s + centavos(f.monto), 0);
+  const exactos = agruparCobros(libres).filter((c) => centavos(c.monto) === m);
+  if (exactos.length === 1) return exactos[0].filas;
+  if (exactos.length > 1) return null;
+  if (suma(libres) === m) return libres;
+  if (opts.tope == null) return null;
+  const base = opts.deReferencia ? libres.filter(opts.deReferencia) : libres;
+  const total = suma(base);
+  if (base.length === 0 || total <= 0 || total > m || total > centavos(opts.tope)) return null;
+  return base;
 }

@@ -106,7 +106,7 @@ async function emparejarYAvisarUnaVez(): Promise<void> {
   // 0. Cobros pendientes de verificación: se registran al llegar su pago (antes del emparejamiento
   //    normal, así el cobro recién registrado ya queda vinculado y no se toma como cobro libre).
   try {
-    await procesarPendientes();
+    await procesarPendientes(v.cobros);
   } catch (err) {
     console.error("[verificacion_banco] cobros pendientes", err);
   }

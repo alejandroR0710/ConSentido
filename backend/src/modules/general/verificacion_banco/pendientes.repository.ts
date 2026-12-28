@@ -291,3 +291,10 @@ export async function ordenesDeReferencias(refs: string[]): Promise<Map<string, 
   );
   return new Map(r.rows.map((f: any) => [String(f.ref), String(f.orden_id)]));
 }
+
+/** Venta de una parte de cuenta dividida (sus filas de caja llevan referencia ventas:<venta>). */
+export async function ventaDeParte(parteId: string, client?: Ejecutor): Promise<string | null> {
+  const db = client ?? pool;
+  const r = await db.query(`SELECT venta_id FROM migao_cuenta_partes WHERE id = $1`, [parteId]);
+  return r.rows[0]?.venta_id != null ? String(r.rows[0].venta_id) : null;
+}

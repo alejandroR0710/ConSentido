@@ -2,8 +2,8 @@ import { useState } from "react";
 import { ApiError } from "../../../shared/api/client";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { Modal } from "../../../shared/components/Modal";
-import { formatoHora, formatoMonto, puedeVerificarBanco } from "./formato";
-import { aprobarPendiente, cancelarPendiente, elegirPagoPendiente, reintentarPendiente } from "./pendientes";
+import { formatoFechaHora, formatoHora, formatoMonto, puedeVerificarBanco } from "./formato";
+import { aprobarPendiente, cancelarPendiente, elegirPagoPendiente, pagosDelPendiente, reintentarPendiente } from "./pendientes";
 import type { EstadoPendiente, PendienteVista } from "./tipos";
 
 const ESTADOS: Record<EstadoPendiente, string> = {
@@ -37,9 +37,14 @@ export function AccionesPendienteModal({ pendiente: p, onCerrar }: Props) {
   const [motivo, setMotivo] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [otrosPagos, setOtrosPagos] = useState<{ id: number; pagador: string; fechaPago: string }[] | null>(null);
 
   const abierto = p.estado === "esperando" || p.estado === "revisar";
   const puedeElegir = p.estado === "esperando" && p.opciones.length > 0 && (esVerificador || esCreador);
+  // Otros pagos del mismo valor (24 h): esperando, o en revisión sin pago apartado (el backend acepta ambos).
+  const puedeVerOtros =
+    (p.estado === "esperando" || (p.estado === "revisar" && p.pago == null)) && (esVerificador || esCreador);
+  const motivoValido = motivo.trim().length >= 3;
   const puedeAprobar = abierto && esVerificador;
   const puedeReintentar = p.estado === "revisar" && (esVerificador || esCreador);
   const puedeEditar = p.estado === "revisar" && (esVerificador || esCreador);
@@ -54,6 +59,19 @@ export function AccionesPendienteModal({ pendiente: p, onCerrar }: Props) {
     } catch (err) {
       // Los mensajes del servidor (409 y otros) se muestran tal cual.
       setError(err instanceof ApiError ? err.message : "No se pudo completar la acción");
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function verOtrosPagos() {
+    setOcupado(true);
+    setError(null);
+    try {
+      const enOpciones = new Set(p.opciones.map((o) => o.id));
+      setOtrosPagos((await pagosDelPendiente(p.id)).filter((o) => !enOpciones.has(o.id)));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudieron cargar los pagos");
     } finally {
       setOcupado(false);
     }
@@ -90,6 +108,29 @@ export function AccionesPendienteModal({ pendiente: p, onCerrar }: Props) {
               ))}
             </div>
           )}
+          {puedeVerOtros && otrosPagos == null && (
+            <button className={CLASES_BOTON} disabled={ocupado} onClick={() => void verOtrosPagos()}>
+              Ver otros pagos del mismo valor (24 h)
+            </button>
+          )}
+          {puedeVerOtros && otrosPagos != null && (
+            <div className="flex flex-col gap-2">
+              <p className="text-xs font-medium">Otros pagos del mismo valor (24 h)</p>
+              {otrosPagos.length === 0 && (
+                <p className="text-xs text-brand-ink/60 dark:text-brand-vanilla/60">No hay otros pagos libres de este valor.</p>
+              )}
+              {otrosPagos.map((o) => (
+                <button
+                  key={o.id}
+                  className={CLASES_BOTON}
+                  disabled={ocupado}
+                  onClick={() => void ejecutar(() => elegirPagoPendiente(p.id, o.id))}
+                >
+                  {o.pagador} · {formatoFechaHora(o.fechaPago)}
+                </button>
+              ))}
+            </div>
+          )}
           {puedeReintentar && (
             <button className={CLASES_BOTON} disabled={ocupado} onClick={() => void ejecutar(() => reintentarPendiente(p.id))}>
               Reintentar
@@ -115,10 +156,10 @@ export function AccionesPendienteModal({ pendiente: p, onCerrar }: Props) {
 
       {modo === "aprobar" && (
         <div className="flex flex-col gap-2">
-          <label className="text-xs font-medium">Motivo de la aprobación a mano</label>
+          <label className="text-xs font-medium">Motivo de la aprobación a mano (mínimo 3 letras)</label>
           <input autoFocus value={motivo} onChange={(e) => setMotivo(e.target.value)} className={CLASES_INPUT} />
           <button
-            disabled={ocupado || motivo.trim().length === 0}
+            disabled={ocupado || !motivoValido}
             onClick={() => void ejecutar(() => aprobarPendiente(p.id, motivo.trim()))}
             className="rounded-md bg-brand-green-600 px-4 py-2 font-semibold text-white hover:bg-brand-green-700 disabled:opacity-60"
           >

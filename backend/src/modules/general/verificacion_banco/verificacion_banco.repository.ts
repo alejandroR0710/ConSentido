@@ -426,8 +426,9 @@ export async function movimientosDePago(client: Pick<PoolClient, "query">, pagoI
 }
 
 /**
- * Pagos no descartados con monto exacto (centavos) y fecha_pago >= desde, con los movimientos a los que
- * están amarrados y si los aparta un cobro pendiente no cancelado.
+ * Pagos no descartados con el monto (centavos exactos o, si el monto tiene centavos, su redondeo a pesos:
+ * la transferencia llega en pesos enteros) y fecha_pago >= desde, con los movimientos a los que están
+ * amarrados y si los aparta un cobro pendiente no cancelado.
  */
 export async function pagosDeMontoDesde(
   monto: number,
@@ -438,9 +439,9 @@ export async function pagosDeMontoDesde(
             EXISTS (SELECT 1 FROM cobros_pendientes_banco cp
                      WHERE cp.pago_id = p.id AND cp.estado <> 'cancelado') AS apartado
        FROM pagos_bancolombia p
-      WHERE p.descartado = 0 AND p.fecha_pago >= $1 AND ROUND(p.monto * 100) = $2
+      WHERE p.descartado = 0 AND p.fecha_pago >= $1 AND ROUND(p.monto * 100) IN ($2, $3)
       ORDER BY p.fecha_pago, p.id`,
-    [desde, Math.round(monto * 100)],
+    [desde, Math.round(monto * 100), Math.round(monto * 100) % 100 !== 0 ? Math.round(monto) * 100 : Math.round(monto * 100)],
   );
   const res = [];
   for (const p of r.rows) {
@@ -476,4 +477,17 @@ export async function nombresDeUsuarios(ids: string[]): Promise<Map<string, stri
   if (unicos.length === 0) return new Map();
   const r = await pool.query(`SELECT id, nombre FROM usuarios WHERE id = ANY($1)`, [unicos]);
   return new Map(r.rows.map((u: any) => [u.id as string, u.nombre as string]));
+}
+
+/** De los movimientos dados, los que ya tienen pago vinculado o verificación manual. */
+export async function movimientosResueltos(ids: number[]): Promise<Set<number>> {
+  const unicos = [...new Set(ids)];
+  if (unicos.length === 0) return new Set();
+  const r = await pool.query(
+    `SELECT movimiento_caja_id AS id FROM pagos_bancolombia_vinculos WHERE movimiento_caja_id = ANY($1)
+     UNION
+     SELECT movimiento_caja_id AS id FROM verificacion_banco_manual WHERE movimiento_caja_id = ANY($1)`,
+    [unicos],
+  );
+  return new Set(r.rows.map((f: any) => Number(f.id)));
 }

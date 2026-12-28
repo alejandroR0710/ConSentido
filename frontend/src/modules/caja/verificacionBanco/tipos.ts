@@ -61,6 +61,8 @@ export interface PendienteVista {
   payload: unknown;
   /** Orden de Migao (la propia o la de la parte); null en Caja y Con Sentido. */
   ordenId: string | null;
+  /** Registrado con error (vincular/verificar a mano) cuyo cobro aún no tiene pago ni verificación. */
+  sinVincular: boolean;
 }
 
 export interface PagoMismoMonto {

@@ -44,6 +44,10 @@ export const reintentarPendiente = (id: number) =>
 export const cancelarPendiente = (id: number, motivo?: string) =>
   conRefresco(apiFetch<PendienteVista>(`${BASE}/${id}/cancelar`, { method: "POST", body: motivo ? { motivo } : {} }));
 
+/** Pagos libres del mismo valor que el pendiente (su ventana y las últimas 24 h), para elegir a mano. */
+export const pagosDelPendiente = (id: number) =>
+  apiFetch<{ id: number; pagador: string; fechaPago: string }[]>(`${BASE}/${id}/pagos-24h`);
+
 export const pagosMismoMonto = (movimientoId: number) =>
   apiFetch<PagoMismoMonto[]>(`${BASE}/pagos-mismo-monto?movimientoId=${movimientoId}`);
 
@@ -77,7 +81,13 @@ export function crearClavero() {
 }
 export type Clavero = ReturnType<typeof crearClavero>;
 
-/** `crearPendiente` con la clave del clavero; `huella` identifica el contenido del cobro (por defecto, todo el cuerpo). */
+export const AVISO_YA_REGISTRADO = "Este cobro ya quedó registrado o en revisión; mira la barra";
+
+/**
+ * `crearPendiente` con la clave del clavero; `huella` identifica el contenido del cobro (por defecto, todo el cuerpo).
+ * Si la misma clave ya quedó registrada, registrándose o en revisión, el cobro se da por hecho (el formulario se
+ * cierra con un aviso): nunca se vuelve a mandar con otra clave. Solo un `cancelado` suelta la clave.
+ */
 export async function crearPendienteConClavero(
   clavero: Clavero,
   llave: string,
@@ -87,10 +97,12 @@ export async function crearPendienteConClavero(
   const clave = clavero.obtener(llave, huella ?? JSON.stringify([input.tipo, input.referenciaId, input.payload, input.montoBanco]));
   try {
     const r = await crearPendiente({ ...input, clave });
-    clavero.soltar(llave);
-    if (r.estado !== "esperando" && r.estado !== "registrando") {
-      throw new ApiError("CONFLICT", "Ese cobro ya no está esperando; vuelve a intentarlo");
+    if (r.estado === "cancelado") {
+      clavero.soltar(llave);
+      throw new ApiError("CONFLICT", "Ese cobro fue cancelado; vuelve a intentarlo");
     }
+    clavero.soltar(llave);
+    if (r.estado === "registrado" || r.estado === "revisar") window.alert(AVISO_YA_REGISTRADO);
     return r;
   } catch (err) {
     if (err instanceof ApiError && /cancelado/i.test(err.message)) clavero.soltar(llave);

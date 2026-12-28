@@ -18,6 +18,7 @@ import {
   cancelarPendiente,
   crearPendienteService,
   elegirPagoPendiente,
+  pagosLibresDePendiente,
   pagosMismoMonto,
   reintentarPendiente,
   vistaDePendiente,
@@ -93,6 +94,14 @@ cobrosPendientesRouter.post(
     const { pagoId } = elegirPagoSchema.parse(req.body);
     await enSerie(() => elegirPagoPendiente(id, pagoId, auth(req)));
     ok(res, await vistaDePendiente(id));
+  }),
+);
+
+// Pagos libres del mismo valor (ventana del pendiente y últimas 24 h) para elegir a mano.
+cobrosPendientesRouter.get(
+  "/:id/pagos-24h",
+  asyncHandler(async (req: Request, res: Response) => {
+    ok(res, await pagosLibresDePendiente(idDe(req), auth(req)));
   }),
 );
 

@@ -42,8 +42,9 @@ export function PagosSinVincularPage() {
     }
   }
 
+  // Los registrados con error (vincular/verificar a mano) siguen aquí hasta que su cobro tenga pago (o 3 días).
   const pendientes: PendienteVista[] = (estado?.pendientes ?? []).filter(
-    (p) => p.estado !== "cancelado" && p.estado !== "registrado",
+    (p) => p.estado !== "cancelado" && (p.estado !== "registrado" || p.sinVincular),
   );
   const pendienteAccionado = pendientes.find((p) => p.id === accionando) ?? null;
   const ambiguos = estado?.cobros.filter((c) => c.estado === "ambiguo") ?? [];
@@ -123,12 +124,17 @@ export function PagosSinVincularPage() {
                   >
                     <div>
                       <div className="font-medium">
-                        {p.estado === "revisar" ? "⚠️" : p.estado === "esperando" && p.opciones.length > 0 ? "🔀" : "⏳"}{" "}
+                        {p.estado === "revisar" || p.estado === "registrado"
+                          ? "⚠️"
+                          : p.estado === "esperando" && p.opciones.length > 0
+                            ? "🔀"
+                            : "⏳"}{" "}
                         {formatoMonto(p.montoBanco)} · {p.etiqueta}
                       </div>
                       <div className="text-xs text-brand-ink/70 dark:text-brand-vanilla/70">
                         {p.usuarioNombre} · {formatoFechaHora(p.creadoEn)}
                         {p.error && ` · ${p.error}`}
+                        {p.estado === "registrado" && " · vincúlalo desde Pagos recibidos sin cobro o Cobros sin pago"}
                       </div>
                     </div>
                     <button className={BOTON} onClick={() => setAccionando(p.id)}>

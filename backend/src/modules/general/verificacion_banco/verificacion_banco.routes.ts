@@ -8,7 +8,7 @@ import { Errors } from "../../../shared/utils/app-error";
 import { ok } from "../../../shared/utils/response";
 import { agruparCobros } from "./emparejamiento";
 import { revisarGmailAhora } from "./script_gmail";
-import { liberarPagosDeRegistrados } from "./pendientes.repository";
+import { liberarPagosDeRegistrados, pendienteDePago } from "./pendientes.repository";
 import * as repo from "./verificacion_banco.repository";
 import { avisarVerificacionManual, calcularEstado } from "./verificacion_banco.service";
 
@@ -52,6 +52,8 @@ verificacionBancoRouter.post(
       const pago = await repo.saldoDePagoBloqueado(client, pagoId);
       if (!pago) throw Errors.notFound("Pago no encontrado");
       if (pago.descartado) throw Errors.badRequest("Ese pago fue descartado");
+      // Un pago apartado por un cobro pendiente es de ese cobro (o guarda su propina): no se usa en otro.
+      if (await pendienteDePago(client, pagoId)) throw Errors.conflict("Ese pago está apartado para un cobro pendiente");
       const filas = await repo.filasDeCobros(client, movimientoIds);
       if (filas.length === 0) throw Errors.notFound("Cobro no encontrado");
       if (filas.some((f) => f.pagoId != null)) throw Errors.badRequest("Ese cobro ya tiene un pago vinculado");

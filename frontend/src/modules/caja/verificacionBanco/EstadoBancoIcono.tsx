@@ -33,6 +33,11 @@ export function EstadoBancoIcono({ cobro, estado }: Props) {
   const [ocupado, setOcupado] = useState(false);
 
   const { icono, titulo } = ICONOS[cobro.estado];
+  // Si el cobro es ambiguo, sus pagos posibles van primero en la lista.
+  const idsOpciones = new Set(cobro.opciones.map((o) => o.id));
+  const pagosOrdenados = [...estado.pagosSinVincular].sort(
+    (a, b) => Number(idsOpciones.has(b.id)) - Number(idsOpciones.has(a.id)),
+  );
   const tienePago = cobro.estado === "confirmado" || cobro.estado === "verificado_manual" ? true : !!cobro.pago;
 
   function cerrarTodo() {
@@ -117,15 +122,6 @@ export function EstadoBancoIcono({ cobro, estado }: Props) {
                   Verificar a mano
                 </button>
               )}
-              {cobro.estado === "verificado_manual" && (
-                <button
-                  className={clasesOpcion}
-                  disabled={ocupado}
-                  onClick={() => void ejecutar(() => desvincular(cobro.movimientoIds[0]))}
-                >
-                  Quitar verificación
-                </button>
-              )}
             </div>
           )}
           {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
@@ -138,10 +134,11 @@ export function EstadoBancoIcono({ cobro, estado }: Props) {
             <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">No hay pagos sin vincular.</p>
           ) : (
             <ul className="flex max-h-72 flex-col gap-2 overflow-y-auto">
-              {estado.pagosSinVincular.map((p) => (
+              {pagosOrdenados.map((p) => (
                 <li key={p.id}>
                   <button className={clasesOpcion} onClick={() => setPagoElegido(p)}>
                     {p.pagador} · {formatoMonto(p.monto)} (libre {formatoMonto(p.saldo)})
+                    {idsOpciones.has(p.id) && " · posible"}
                   </button>
                 </li>
               ))}

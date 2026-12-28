@@ -228,7 +228,10 @@ export function IngresoModal({
   // importa para no dejar un chip fantasma es si el cajero cambió algo desde
   // que se montó, sin importar con qué arrancó.
   const primerRenderTocadoRef = useRef(true);
-  const tocadoRef = useRef(false);
+  // Un formulario restaurado ya salió de la barra al abrirlo (restaurar lo
+  // quita): si se vuelve a minimizar sin cambiar nada tiene que volver a la
+  // barra, no desaparecer. Por eso arranca como "tocado".
+  const tocadoRef = useRef(Boolean(snapshotRestaurado));
   useEffect(() => {
     if (primerRenderTocadoRef.current) {
       primerRenderTocadoRef.current = false;

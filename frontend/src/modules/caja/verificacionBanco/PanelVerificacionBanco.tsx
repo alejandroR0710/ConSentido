@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../../shared/api/client";
 import { useAuth } from "../../../shared/auth/useAuth";
+import { useCuentasMinimizadas } from "../../../shared/cuentasMinimizadas/CuentasMinimizadasContext";
+import { useIngresosMinimizados } from "../../../shared/ingresosMinimizados/IngresosMinimizadosContext";
 import { obtenerEstado, revisarAhora } from "./api";
 import { formatoHora, formatoMonto } from "./formato";
 import type { CobroVista, EstadoVerificacion } from "./tipos";
@@ -42,6 +44,9 @@ function textoCobro(c: CobroVista): { texto: string; clase: string } {
 
 export function PanelVerificacionBanco() {
   const { usuario } = useAuth();
+  const { minimizadas } = useCuentasMinimizadas();
+  const { minimizados } = useIngresosMinimizados();
+  const hayBarra = minimizadas.length > 0 || minimizados.length > 0; // sube el panel por encima de la barra
   const [estado, setEstado] = useState<EstadoVerificacion | null>(null);
   const [cerrados, setCerrados] = useState<string[]>(leerCerrados);
   const [ocultosOk, setOcultosOk] = useState<string[]>([]);
@@ -144,7 +149,7 @@ export function PanelVerificacionBanco() {
   if (visibles.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2">
+    <div className={`fixed ${hayBarra ? "bottom-20" : "bottom-4"} right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2`}>
       {visibles.map((c) => {
         const { texto, clase } = textoCobro(c);
         return (

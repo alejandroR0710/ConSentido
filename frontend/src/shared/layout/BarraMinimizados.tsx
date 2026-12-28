@@ -30,6 +30,10 @@ export function BarraMinimizados() {
   }
 
   return (
+    <>
+    {/* Espacio reservado del mismo alto que la barra: el final de la página
+        queda por encima de ella en vez de taparse. */}
+    <div aria-hidden className="h-16" />
     <div className="fixed inset-x-0 bottom-0 z-40 flex gap-2 overflow-x-auto border-t border-brand-vanilla-dark bg-brand-vanilla p-2 dark:border-brand-green-700 dark:bg-brand-green-900">
       {cuentas.map((c) => (
         <div
@@ -76,5 +80,6 @@ export function BarraMinimizados() {
         </div>
       ))}
     </div>
+    </>
   );
 }

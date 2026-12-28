@@ -21,6 +21,8 @@ export interface PendienteFila {
   resueltoEn: Date | null;
   motivo: string | null;
   alertado: boolean;
+  /** `registrando` reclamado hace más de 2 min (resuelto_en guarda la hora del reclamo): quedó a medias. */
+  huerfano: boolean;
 }
 
 export interface NuevoPendiente {
@@ -34,6 +36,12 @@ export interface NuevoPendiente {
 }
 
 type Ejecutor = Pick<PoolClient, "query"> | typeof pool;
+
+/** Minutos tras los que un `registrando` se considera a medias (en cualquier proceso). */
+export const REGISTRANDO_MAX_MIN = 2;
+// Columnas de lectura: la fila + si es un `registrando` huérfano (calculado con el reloj de MySQL).
+const COLS = `*, (estado = 'registrando' AND resuelto_en IS NOT NULL
+                  AND resuelto_en < CURRENT_TIMESTAMP(6) - INTERVAL ${REGISTRANDO_MAX_MIN} MINUTE) AS huerfano`;
 
 /** mysql2 entrega las columnas JSON ya parseadas; si llegan como texto se parsean. */
 function leerJson(v: unknown): unknown {
@@ -65,6 +73,7 @@ function aFila(f: any): PendienteFila {
     resueltoEn: f.resuelto_en ?? null,
     motivo: f.motivo ?? null,
     alertado: f.alertado === true || Number(f.alertado) === 1,
+    huerfano: Boolean(Number(f.huerfano ?? 0)),
   };
 }
 
@@ -78,7 +87,7 @@ export async function crearPendiente(p: NuevoPendiente, client?: Ejecutor): Prom
      ON DUPLICATE KEY UPDATE clave_idempotencia = clave_idempotencia`,
     [p.clave, p.tipo, p.referenciaId, JSON.stringify(p.payload), p.montoBanco, p.usuarioId, JSON.stringify(p.rolIds)],
   );
-  const r = await db.query(`SELECT * FROM cobros_pendientes_banco WHERE clave_idempotencia = $1`, [p.clave]);
+  const r = await db.query(`SELECT ${COLS} FROM cobros_pendientes_banco WHERE clave_idempotencia = $1`, [p.clave]);
   return aFila(r.rows[0]);
 }
 
@@ -98,7 +107,7 @@ export async function listarPendientes(
     cond.push(`creado_en >= $${params.length}`);
   }
   const r = await db.query(
-    `SELECT * FROM cobros_pendientes_banco ${cond.length ? `WHERE ${cond.join(" AND ")}` : ""}
+    `SELECT ${COLS} FROM cobros_pendientes_banco ${cond.length ? `WHERE ${cond.join(" AND ")}` : ""}
       ORDER BY creado_en, id`,
     params,
   );
@@ -106,7 +115,7 @@ export async function listarPendientes(
 }
 
 export async function obtenerPendienteBloqueado(client: PoolClient, id: number): Promise<PendienteFila | null> {
-  const r = await client.query(`SELECT * FROM cobros_pendientes_banco WHERE id = $1 FOR UPDATE`, [id]);
+  const r = await client.query(`SELECT ${COLS} FROM cobros_pendientes_banco WHERE id = $1 FOR UPDATE`, [id]);
   return r.rows[0] ? aFila(r.rows[0]) : null;
 }
 
@@ -149,7 +158,7 @@ export async function pendienteActivoDeReferencia(
   if (estados.length === 0) return null;
   const db = client ?? pool;
   const r = await db.query(
-    `SELECT * FROM cobros_pendientes_banco
+    `SELECT ${COLS} FROM cobros_pendientes_banco
       WHERE referencia_id = $1 AND estado = ANY($2)
       ORDER BY creado_en DESC, id DESC LIMIT 1`,
     [referenciaId, estados],
@@ -168,20 +177,20 @@ export async function idsPagosApartados(client?: Ejecutor): Promise<number[]> {
 
 export async function obtenerPendiente(id: number, client?: Ejecutor): Promise<PendienteFila | null> {
   const db = client ?? pool;
-  const r = await db.query(`SELECT * FROM cobros_pendientes_banco WHERE id = $1`, [id]);
+  const r = await db.query(`SELECT ${COLS} FROM cobros_pendientes_banco WHERE id = $1`, [id]);
   return r.rows[0] ? aFila(r.rows[0]) : null;
 }
 
 export async function pendientePorClave(clave: string, client?: Ejecutor): Promise<PendienteFila | null> {
   const db = client ?? pool;
-  const r = await db.query(`SELECT * FROM cobros_pendientes_banco WHERE clave_idempotencia = $1`, [clave]);
+  const r = await db.query(`SELECT ${COLS} FROM cobros_pendientes_banco WHERE clave_idempotencia = $1`, [clave]);
   return r.rows[0] ? aFila(r.rows[0]) : null;
 }
 
 /** Pendiente no cancelado que tiene apartado el pago (pago_id es único entre pendientes). */
 export async function pendienteDePago(client: Ejecutor, pagoId: number): Promise<PendienteFila | null> {
   const r = await client.query(
-    `SELECT * FROM cobros_pendientes_banco WHERE pago_id = $1 AND estado <> 'cancelado' LIMIT 1`,
+    `SELECT ${COLS} FROM cobros_pendientes_banco WHERE pago_id = $1 AND estado <> 'cancelado' LIMIT 1`,
     [pagoId],
   );
   return r.rows[0] ? aFila(r.rows[0]) : null;
@@ -212,7 +221,7 @@ export async function pendienteActivoDeOrden(
   if (estados.length === 0) return null;
   const db = client ?? pool;
   const r = await db.query(
-    `SELECT * FROM cobros_pendientes_banco
+    `SELECT ${COLS} FROM cobros_pendientes_banco
       WHERE estado = ANY($2)
         AND (referencia_id = $1
              OR referencia_id IN (SELECT cp.id FROM migao_cuenta_partes cp
@@ -246,4 +255,23 @@ export async function mesasDeReferencias(refs: string[]): Promise<Map<string, st
     res.set(f.ref, f.numero != null ? `Mesa ${f.numero}` : f.nombre ? String(f.nombre) : "Cuenta Migao");
   }
   return res;
+}
+
+/** Reclama el pendiente: `registrando`, pago apartado y hora del reclamo (reloj de MySQL) en resuelto_en. */
+export async function marcarRegistrando(client: PoolClient, id: number, pagoId: number | null): Promise<void> {
+  await client.query(
+    `UPDATE cobros_pendientes_banco
+        SET estado = 'registrando', pago_id = $2, error = NULL, resuelto_en = CURRENT_TIMESTAMP(6)
+      WHERE id = $1`,
+    [id, pagoId],
+  );
+}
+
+/** Al desvincular/descartar pagos: los pendientes ya registrados sueltan su apartado de esos pagos. */
+export async function liberarPagosDeRegistrados(client: Ejecutor, pagoIds: number[]): Promise<void> {
+  if (pagoIds.length === 0) return;
+  await client.query(
+    `UPDATE cobros_pendientes_banco SET pago_id = NULL WHERE estado = 'registrado' AND pago_id = ANY($1)`,
+    [pagoIds],
+  );
 }

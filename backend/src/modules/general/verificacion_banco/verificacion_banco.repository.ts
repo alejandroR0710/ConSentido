@@ -230,8 +230,13 @@ export async function marcarManual(
   }
 }
 
-export async function descartarPago(pagoId: number, usuarioId: string, motivo: string): Promise<void> {
-  await pool.query(
+export async function descartarPago(
+  pagoId: number,
+  usuarioId: string,
+  motivo: string,
+  client: Pick<PoolClient, "query"> = pool,
+): Promise<void> {
+  await client.query(
     `UPDATE pagos_bancolombia SET descartado = 1, motivo_descarte = $2, descartado_por = $3 WHERE id = $1`,
     [pagoId, motivo.slice(0, 200), usuarioId],
   );

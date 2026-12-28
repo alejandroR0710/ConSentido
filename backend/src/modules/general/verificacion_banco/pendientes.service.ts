@@ -1,5 +1,5 @@
 import { ZodError, ZodTypeAny } from "zod";
-import { pool } from "../../../shared/db/pool";
+import { pool, type PoolClient } from "../../../shared/db/pool";
 import { tienePermiso } from "../../../shared/middlewares/rbac.middleware";
 import { Errors } from "../../../shared/utils/app-error";
 import * as cajaService from "../caja/caja.service";
@@ -10,7 +10,7 @@ import * as conSentidoService from "../../con_sentido/con_sentido.service";
 import { registrarVentaSchema } from "../../con_sentido/con_sentido.schema";
 import { avisar, avisarVerificacionManual, hora, nombreCorto, pesos, ROLES_ADMIN, ROLES_TODOS } from "./avisos";
 import { configBancolombia } from "./config";
-import { agruparCobros, type Cobro, type FilaBanco, type PagoLibre } from "./emparejamiento";
+import { agruparCobros, type FilaBanco, type PagoLibre } from "./emparejamiento";
 import { candidatosDePendiente, emparejarPendientes } from "./pendientes";
 import * as pRepo from "./pendientes.repository";
 import type { EstadoPendiente, PendienteFila, TipoPendiente } from "./pendientes.repository";
@@ -31,9 +31,11 @@ export interface PendienteVista {
   opciones: { id: number; pagador: string; fechaPago: string }[];
   pago: { id: number; pagador: string; fechaPago: string } | null;
   etiqueta: string;
+  /** Cuerpo guardado: para "editar y reintentar" el frontend cancela y vuelve a crear con el formulario lleno. */
+  payload: unknown;
 }
 
-export type ResultadoEjecucion = "registrado" | "revisar" | "no_disponible" | "pago_no_libre";
+export type ResultadoEjecucion = "registrado" | "revisar" | "no_disponible" | "pago_no_libre" | "tiene_pago";
 
 const MIN_MS = 60000;
 const DIA_MS = 24 * 60 * MIN_MS;
@@ -51,12 +53,24 @@ const TIPOS_MIGAO: TipoPendiente[] = ["migao_cerrar", "migao_items", "migao_abon
 /** Cómo se registra cada tipo: el mismo servicio que habría llamado el botón, como la cajera original. */
 export const EJECUTORES: Record<
   TipoPendiente,
-  { permiso: string; schema: ZodTypeAny; ejecutar(p: PendienteFila): Promise<unknown> }
+  {
+    permiso: string;
+    schema: ZodTypeAny;
+    ejecutar(p: PendienteFila): Promise<unknown>;
+    /** Ids de los movimientos por banco que devolvió el servicio (si los devuelve). */
+    idsBanco?(resultado: unknown): number[] | null;
+  }
 > = {
   caja_ingreso: {
     permiso: "general.caja.registrar_ingreso",
     schema: registrarIngresoSchema,
     ejecutar: (p) => cajaService.registrarIngreso(registrarIngresoSchema.parse(p.payload), p.usuarioId),
+    // Ingreso manual → { movimientos, venta, factura }; con referenciaEntidad → movimientos[].
+    idsBanco: (r: any) => {
+      const movs = Array.isArray(r) ? r : Array.isArray(r?.movimientos) ? r.movimientos : null;
+      if (!movs) return null;
+      return movs.filter((m: any) => m?.metodo_pago === "banco" && m?.id != null).map((m: any) => Number(m.id));
+    },
   },
   migao_cerrar: {
     permiso: "migao.ordenes.cerrar",
@@ -99,10 +113,13 @@ function mensajeDeError(err: unknown): string {
  */
 function ladoBanco(payload: any): { hayBanco: boolean; exacto: number | null } {
   if (payload?.dividir === true && Array.isArray(payload.partes)) {
-    const hayBanco = payload.partes.some(
+    const conBanco = payload.partes.filter(
       (pt: any) => pt.metodoPago === "banco" || (pt.metodoPago === "mixto" && Number(pt.montoBanco) > 0),
-    );
-    return { hayBanco, exacto: null };
+    ).length;
+    // Cada parte por banco es una transferencia aparte: un pendiente espera un solo pago.
+    if (conBanco > 1) throw Errors.badRequest("Con varias transferencias, cobra cada parte por separado");
+    const mixta = payload.partes.find((pt: any) => pt.metodoPago === "mixto" && Number(pt.montoBanco) > 0);
+    return { hayBanco: conBanco === 1, exacto: mixta ? Number(mixta.montoBanco) : null };
   }
   if (payload?.metodoPago === "mixto") {
     const m = Number(payload.montoBanco);
@@ -270,11 +287,16 @@ export async function ejecutarPendiente(
       await client.query("ROLLBACK");
       return "no_disponible";
     }
+    // Aprobar a mano no aplica si ya llegó su pago (queda apartado): se reintenta o se cancela.
+    if (aprobacion && f.pagoId != null) {
+      await client.query("ROLLBACK");
+      return "tiene_pago";
+    }
     if (pago != null && !(await pagoLibrePara(client, pago, f))) {
       await client.query("ROLLBACK");
       return "pago_no_libre";
     }
-    await pRepo.actualizarPendiente(client, id, { estado: "registrando", pagoId: pago, error: null });
+    await pRepo.marcarRegistrando(client, id, pago);
     await client.query("COMMIT");
     p = { ...f, estado: "registrando", pagoId: pago, error: null };
   } catch (err) {
@@ -287,54 +309,82 @@ export async function ejecutarPendiente(
   enProceso.add(id);
   try {
     // 2. Registrar con el mismo servicio del botón, como la cajera original.
-    let desde: Date;
+    let desde: Date | null = null;
+    let ids: number[] | null = null;
     try {
       desde = await repo.ahoraDb();
-      await EJECUTORES[p.tipo].ejecutar(p);
+      const resultado = await EJECUTORES[p.tipo].ejecutar(p);
+      ids = EJECUTORES[p.tipo].idsBanco?.(resultado) ?? null;
     } catch (err) {
-      // Sin turno abierto, mesa ya cerrada, stock…: queda para revisar, el pago sigue apartado.
-      await pRepo.actualizarPendiente(pool, id, { estado: "revisar", error: mensajeDeError(err).slice(0, 1000) });
-      return "revisar";
+      // Algunos servicios hacen COMMIT y luego fallan leyendo la respuesta: si ya escribió filas de
+      // banco, el cobro SÍ quedó registrado y no puede quedar para reintentar (sería doble registro).
+      const escrito =
+        desde != null &&
+        (await repo.movimientosBancoDeUsuarioDesde(p.usuarioId, desde).catch(() => [{ pagoId: null, manual: false }]))
+          .some((f) => f.pagoId == null && !f.manual);
+      if (!escrito) {
+        // Sin turno abierto, mesa ya cerrada, stock…: queda para revisar, el pago sigue apartado.
+        await pRepo.actualizarPendiente(pool, id, {
+          estado: "revisar",
+          error: mensajeDeError(err).slice(0, 1000),
+          resueltoEn: null,
+        });
+        return "revisar";
+      }
+      console.error("[verificacion_banco] el registro falló después de escribir; se da por registrado", id, err);
     }
 
     // 3. Amarrar el pago (o la verificación manual) a las filas de banco que creó el registro.
-    const filas = filasDelRegistro(await repo.movimientosBancoDeUsuarioDesde(p.usuarioId, desde), p.montoBanco);
-    let pagoFinal: number | null = null;
-    const c2 = await pool.connect();
+    let filas: FilaBanco[] | null = null;
     try {
-      await c2.query("BEGIN");
-      await pRepo.obtenerPendienteBloqueado(c2, id);
-      if (filas && aprobacion) {
-        await repo.marcarManual(c2, filas.map((f) => f.id), aprobacion.usuarioId, aprobacion.motivo);
-      } else if (filas && pago != null) {
-        const saldo = await repo.saldoDePagoBloqueado(c2, pago);
-        const otro = await pRepo.pendienteDePago(c2, pago);
-        const total = filas.reduce((s, f) => s + centavos(f.monto), 0);
-        if (saldo && !saldo.descartado && centavos(saldo.saldo) >= total && (!otro || otro.id === id)) {
-          await repo.crearVinculos(c2, pago, filas, null);
-          pagoFinal = pago;
-        }
-      }
-      const amarrado = !!filas && (!!aprobacion || pagoFinal != null);
-      await pRepo.actualizarPendiente(c2, id, {
-        estado: "registrado",
-        // Sin cobro identificable el pago se libera para vincularlo a mano desde Pagos sin vincular.
-        pagoId: pagoFinal,
-        error: amarrado ? null : aprobacion ? SIN_COBRO_MANUAL : SIN_COBRO_PAGO,
-        movimientoIds: filas ? filas.map((f) => f.id) : null,
-        resueltoPor: aprobacion?.usuarioId ?? null,
-        resueltoEn: new Date(),
-        motivo: aprobacion?.motivo ?? null,
-      });
-      await c2.query("COMMIT");
+      const nuevas = await repo.movimientosBancoDeUsuarioDesde(p.usuarioId, desde!);
+      const propias = ids ? nuevas.filter((f) => ids!.includes(f.id)) : [];
+      filas = filasDelRegistro(propias.length > 0 ? propias : nuevas, p.montoBanco);
     } catch (err) {
-      await c2.query("ROLLBACK");
-      // El cobro SÍ se registró: el pendiente queda en `registrando` (se ve como revisar, nunca se reintenta).
-      console.error("[verificacion_banco] pendiente registrado pero no se pudo cerrar", id, err);
-      return "registrado";
-    } finally {
-      c2.release();
+      console.error("[verificacion_banco] no se pudieron leer las filas del registro", id, err);
     }
+    let pagoFinal: number | null = null;
+    let cerrado = false;
+    for (let intento = 1; intento <= 3 && !cerrado; intento++) {
+      pagoFinal = null;
+      const c2 = await pool.connect();
+      try {
+        await c2.query("BEGIN");
+        await pRepo.obtenerPendienteBloqueado(c2, id);
+        if (filas && aprobacion) {
+          await repo.marcarManual(c2, filas.map((f) => f.id), aprobacion.usuarioId, aprobacion.motivo);
+        } else if (filas && pago != null) {
+          const saldo = await repo.saldoDePagoBloqueado(c2, pago);
+          const otro = await pRepo.pendienteDePago(c2, pago);
+          const total = filas.reduce((s, f) => s + centavos(f.monto), 0);
+          if (saldo && !saldo.descartado && centavos(saldo.saldo) >= total && (!otro || otro.id === id)) {
+            await repo.crearVinculos(c2, pago, filas, null);
+            pagoFinal = pago;
+          }
+        }
+        const amarrado = !!filas && (!!aprobacion || pagoFinal != null);
+        await pRepo.actualizarPendiente(c2, id, {
+          estado: "registrado",
+          // Sin cobro identificable el pago se libera para vincularlo a mano desde Pagos sin vincular.
+          pagoId: pagoFinal,
+          error: amarrado ? null : aprobacion ? SIN_COBRO_MANUAL : SIN_COBRO_PAGO,
+          movimientoIds: filas ? filas.map((f) => f.id) : null,
+          resueltoPor: aprobacion?.usuarioId ?? null,
+          resueltoEn: new Date(),
+          motivo: aprobacion?.motivo ?? null,
+        });
+        await c2.query("COMMIT");
+        cerrado = true;
+      } catch (err) {
+        await c2.query("ROLLBACK").catch(() => undefined);
+        console.error(`[verificacion_banco] no se pudo cerrar el pendiente (intento ${intento})`, id, err);
+      } finally {
+        c2.release();
+      }
+    }
+    // El cobro SÍ se registró: si no se pudo cerrar queda en `registrando` (a los 2 min se ve para revisar,
+    // nunca se reintenta solo).
+    if (!cerrado) return "registrado";
 
     try {
       await repo.auditar(p.usuarioId, "cobro_pendiente_registrado", "cobros_pendientes_banco", String(id), {
@@ -400,8 +450,9 @@ async function armarVistas(
   const pagadores = new Map(libres.map((l) => [l.id, l.pagador ?? ""]));
   const iso = (d: Date) => d.toISOString();
   return filas.map((f) => {
-    // Un `registrando` que no está corriendo quedó a medias: se muestra para revisar y nunca se reintenta.
-    const huerfano = f.estado === "registrando" && !enProceso.has(f.id);
+    // Un `registrando` reclamado hace más de 2 min (en cualquier proceso) quedó a medias: se muestra
+    // para revisar y nunca se reintenta solo.
+    const huerfano = f.huerfano && !enProceso.has(f.id);
     const opciones = f.estado === "esperando" ? candidatosDePendiente(f, libres) : [];
     const pi = f.pagoId != null ? pagos.get(f.pagoId) : undefined;
     return {
@@ -417,6 +468,7 @@ async function armarVistas(
       opciones: opciones.map((o) => ({ id: o.id, pagador: pagadores.get(o.id) ?? "", fechaPago: iso(o.fechaPago) })),
       pago: pi ? { id: pi.id, pagador: pi.pagador, fechaPago: iso(pi.fechaPago) } : null,
       etiqueta: etiquetaDe(f, mesas),
+      payload: f.payload,
     };
   });
 }
@@ -456,6 +508,7 @@ async function pendienteOError(id: number): Promise<PendienteFila> {
 function exigirResultado(r: ResultadoEjecucion): void {
   if (r === "no_disponible") throw Errors.conflict("Este cobro pendiente ya cambió de estado; actualiza la pantalla");
   if (r === "pago_no_libre") throw Errors.conflict("Ese pago ya no está libre");
+  if (r === "tiene_pago") throw Errors.conflict("Ya llegó su pago; usa Reintentar o Cancelar");
 }
 
 /** Elegir el pago (🔀): candidato de la ventana o del mismo monto en las últimas 24 h, libre. */
@@ -475,13 +528,36 @@ export async function elegirPagoPendiente(
   if (centavos(pago.saldo) !== centavos(p.montoBanco)) throw Errors.badRequest("Ese pago no es del mismo valor que el cobro");
   const enVentana = candidatosDePendiente(p, [pago]).length === 1;
   if (!enVentana && pago.fechaPago < hace24h) throw Errors.badRequest("Ese pago es de hace más de 24 horas");
-  exigirResultado(await ejecutarPendiente(id, pagoId, undefined, sinPago));
+  const r = await ejecutarPendiente(id, pagoId, undefined, sinPago);
+  exigirResultado(r);
+  await auditarAccion(auth.usuarioId, "cobro_pendiente_elegir_pago", p, { pagoId, resultado: r });
 }
 
-/** Aprobar a mano con motivo (Root / Super Root / Cajero; la ruta exige el permiso). Libera el pago apartado. */
+async function auditarAccion(
+  usuarioId: string,
+  accion: string,
+  p: PendienteFila,
+  extra: Record<string, unknown>,
+): Promise<void> {
+  try {
+    await repo.auditar(usuarioId, accion, "cobros_pendientes_banco", String(p.id), {
+      tipo: p.tipo,
+      referenciaId: p.referenciaId,
+      montoBanco: p.montoBanco,
+      ...extra,
+    });
+  } catch (err) {
+    console.error("[verificacion_banco] auditoría del pendiente", p.id, accion, err);
+  }
+}
+
+/** Aprobar a mano con motivo (Root / Super Root / Cajero; la ruta exige el permiso). Solo sin pago apartado. */
 export async function aprobarPendiente(id: number, motivo: string, usuarioId: string): Promise<void> {
-  await pendienteOError(id);
-  exigirResultado(await ejecutarPendiente(id, null, { usuarioId, motivo }));
+  const p = await pendienteOError(id);
+  if (p.pagoId != null) exigirResultado("tiene_pago");
+  const r = await ejecutarPendiente(id, null, { usuarioId, motivo });
+  exigirResultado(r);
+  await auditarAccion(usuarioId, "cobro_pendiente_aprobado", p, { motivo, resultado: r });
 }
 
 /** Reintentar desde `revisar` con el mismo pago apartado. */
@@ -489,11 +565,17 @@ export async function reintentarPendiente(id: number, auth: { usuarioId: string;
   const p = await pendienteOError(id);
   await exigirCreadorOVerificador(p, auth);
   if (p.estado === "registrando") {
-    throw Errors.conflict("Este cobro quedó a medias: verifica en el historial si se registró antes de cancelarlo");
+    throw Errors.conflict(
+      p.huerfano
+        ? "Este cobro quedó a medias: verifica en el historial si se registró antes de cancelarlo"
+        : "Se está registrando, espera un momento",
+    );
   }
   if (p.estado !== "revisar") throw Errors.conflict("Solo se puede reintentar un cobro en revisión");
   if (p.pagoId == null) throw Errors.badRequest("Este cobro no tiene un pago apartado; elige el pago o apruébalo a mano");
-  exigirResultado(await ejecutarPendiente(id, p.pagoId, undefined, true));
+  const r = await ejecutarPendiente(id, p.pagoId, undefined, true);
+  exigirResultado(r);
+  await auditarAccion(auth.usuarioId, "cobro_pendiente_reintentado", p, { pagoId: p.pagoId, resultado: r });
 }
 
 /** Cancelar (quien lo creó o Root / Super Root / Cajero). Libera el pago apartado. */
@@ -509,7 +591,9 @@ export async function cancelarPendiente(
     const f = await pRepo.obtenerPendienteBloqueado(client, id);
     if (!f) throw Errors.notFound("Cobro pendiente no encontrado");
     await exigirCreadorOVerificador(f, auth);
-    if (enProceso.has(id)) throw Errors.conflict("Este cobro se está registrando en este momento");
+    if (enProceso.has(id) || (f.estado === "registrando" && !f.huerfano)) {
+      throw Errors.conflict("Se está registrando, espera un momento");
+    }
     // `registrando` aquí = quedó a medias (se muestra para revisar); se puede cancelar tras mirar el historial.
     if (!["esperando", "revisar", "registrando"].includes(f.estado)) {
       throw Errors.conflict("Este cobro pendiente ya no se puede cancelar");
@@ -544,7 +628,41 @@ export async function cancelarPendiente(
 // ---------------------------------------------------------------------------
 // Cambiar el pago amarrado a un cobro (dos transferencias del mismo valor el mismo minuto).
 
-const etiquetaCobro = (c: Cobro) => `Cobro de las ${hora(c.createdAt)}`;
+/** Cobro para corregir su pago: todas las filas de banco amarradas al mismo pago. */
+interface CobroAmarrado {
+  filas: FilaBanco[];
+  monto: number;
+  pagoId: number | null;
+  createdAt: Date;
+}
+
+const etiquetaCobro = (c: CobroAmarrado) => `Cobro de las ${hora(c.createdAt)}`;
+
+function armarCobro(filas: FilaBanco[], pagoId: number | null): CobroAmarrado | null {
+  if (filas.length === 0) return null;
+  return {
+    filas,
+    monto: filas.reduce((s, f) => s + centavos(f.monto), 0) / 100,
+    pagoId,
+    createdAt: new Date(Math.min(...filas.map((f) => f.createdAt.getTime()))),
+  };
+}
+
+/** Las filas de banco amarradas al pago. */
+async function cobroDePago(client: PoolClient, pagoId: number): Promise<CobroAmarrado | null> {
+  const movs = await repo.movimientosDePago(client, pagoId);
+  if (movs.length === 0) return null;
+  return armarCobro((await repo.filasDeCobros(client, movs)).filter((f) => movs.includes(f.id)), pagoId);
+}
+
+/** Cobro del movimiento: si tiene pago, todas las filas de ese pago; si no, sus hermanas (tolerancia 1 ms). */
+async function cobroDeMovimiento(client: PoolClient, movimientoId: number): Promise<CobroAmarrado | null> {
+  const semilla = await repo.filasDeCobros(client, [movimientoId]);
+  const propia = semilla.find((f) => f.id === movimientoId);
+  if (!propia) return null;
+  if (propia.pagoId != null) return cobroDePago(client, propia.pagoId);
+  return armarCobro(semilla.filter((f) => f.pagoId == null), null);
+}
 
 /** Pagos de las últimas 24 h con el mismo monto que el cobro (sin el suyo ni los apartados sin cobro). */
 export async function pagosMismoMonto(movimientoId: number): Promise<
@@ -557,9 +675,8 @@ export async function pagosMismoMonto(movimientoId: number): Promise<
 > {
   const client = await pool.connect();
   try {
-    const filas = await repo.filasDeCobros(client, [movimientoId]);
-    if (filas.length === 0) throw Errors.notFound("Cobro no encontrado");
-    const cobro = agruparCobros(filas)[0];
+    const cobro = await cobroDeMovimiento(client, movimientoId);
+    if (!cobro) throw Errors.notFound("Cobro no encontrado");
     const pagos = await repo.pagosDeMontoDesde(cobro.monto, new Date(Date.now() - DIA_MS));
     const res = [];
     for (const p of pagos) {
@@ -567,7 +684,7 @@ export async function pagosMismoMonto(movimientoId: number): Promise<
       if (p.movimientoIds.length === 0 && p.apartado) continue;
       let cobroVinculado: { movimientoIds: number[]; etiqueta: string } | null = null;
       if (p.movimientoIds.length > 0) {
-        const otro = agruparCobros(await repo.filasDeCobros(client, p.movimientoIds))[0];
+        const otro = await cobroDePago(client, p.id);
         cobroVinculado = otro
           ? { movimientoIds: otro.filas.map((f) => f.id), etiqueta: etiquetaCobro(otro) }
           : { movimientoIds: p.movimientoIds, etiqueta: "Otro cobro" };
@@ -591,15 +708,11 @@ export async function cambiarPagoDeCobro(movimientoId: number, pagoId: number, u
   let detalle: Record<string, unknown>;
   try {
     await client.query("BEGIN");
-    const filas = await repo.filasDeCobros(client, [movimientoId]);
-    if (filas.length === 0) throw Errors.notFound("Cobro no encontrado");
-    const cobro = agruparCobros(filas)[0];
+    const cobro = await cobroDeMovimiento(client, movimientoId);
+    if (!cobro) throw Errors.notFound("Cobro no encontrado");
     const anterior = cobro.pagoId;
     if (anterior == null) throw Errors.badRequest("Ese cobro no tiene un pago vinculado");
     if (anterior === pagoId) throw Errors.badRequest("Ese pago ya es el del cobro");
-    if (cobro.filas.some((f) => f.pagoId !== anterior)) {
-      throw Errors.badRequest("Este cobro no está amarrado a un solo pago; corrígelo desvinculando");
-    }
     const m = centavos(cobro.monto);
 
     const pagos = await repo.pagosBloqueados(client, [anterior, pagoId]);
@@ -615,7 +728,7 @@ export async function cambiarPagoDeCobro(movimientoId: number, pagoId: number, u
     const pendViejo = await pRepo.pendienteDePago(client, anterior);
     const pendNuevo = await pRepo.pendienteDePago(client, pagoId);
     const movsNuevo = await repo.movimientosDePago(client, pagoId);
-    let otro: Cobro | null = null;
+    let otro: CobroAmarrado | null = null;
     if (movsNuevo.length === 0) {
       if (pendNuevo) throw Errors.badRequest("Ese pago está apartado por un cobro pendiente");
     } else {
@@ -623,14 +736,8 @@ export async function cambiarPagoDeCobro(movimientoId: number, pagoId: number, u
       if (!viejo || centavos(viejo.monto) !== m) {
         throw Errors.badRequest("Solo se pueden intercambiar pagos del mismo valor que el cobro");
       }
-      const grupos = agruparCobros(await repo.filasDeCobros(client, movsNuevo));
-      const g = grupos[0];
-      if (
-        grupos.length !== 1 ||
-        centavos(g.monto) !== m ||
-        g.filas.some((f) => f.pagoId !== pagoId) ||
-        movsNuevo.some((id) => !g.filas.some((f) => f.id === id))
-      ) {
+      const g = await cobroDePago(client, pagoId);
+      if (!g || centavos(g.monto) !== m || g.filas.length !== movsNuevo.length) {
         throw Errors.badRequest("Ese pago está amarrado a un cobro de otro valor; no se puede intercambiar");
       }
       otro = g;

@@ -8,6 +8,7 @@ import { Errors } from "../../../shared/utils/app-error";
 import { ok } from "../../../shared/utils/response";
 import { agruparCobros } from "./emparejamiento";
 import { revisarGmailAhora } from "./script_gmail";
+import { liberarPagosDeRegistrados } from "./pendientes.repository";
 import * as repo from "./verificacion_banco.repository";
 import { avisarVerificacionManual, calcularEstado } from "./verificacion_banco.service";
 
@@ -83,6 +84,8 @@ verificacionBancoRouter.post(
       const pagoIds = await repo.borrarVinculoDeCobro(client, movIds);
       // Sin esto el emparejamiento automático volvería a unir el mismo par en la siguiente consulta.
       await repo.excluirPares(client, movIds, pagoIds);
+      // Un cobro registrado desde un pendiente suelta el apartado del pago (si no, nunca quedaría libre).
+      await liberarPagosDeRegistrados(client, pagoIds);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
@@ -126,7 +129,18 @@ verificacionBancoRouter.post(
   asyncHandler(async (req: Request, res: Response) => {
     const { pagoId, motivo } = descartarSchema.parse(req.body);
     if ((await repo.obtenerPagos([pagoId])).length === 0) throw Errors.notFound("Pago no encontrado");
-    await repo.descartarPago(pagoId, req.auth!.usuarioId, motivo);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await repo.descartarPago(pagoId, req.auth!.usuarioId, motivo, client);
+      await liberarPagosDeRegistrados(client, [pagoId]);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
     ok(res, await calcularEstado());
   }),
 );

@@ -298,3 +298,10 @@ export async function ventaDeParte(parteId: string, client?: Ejecutor): Promise<
   const r = await db.query(`SELECT venta_id FROM migao_cuenta_partes WHERE id = $1`, [parteId]);
   return r.rows[0]?.venta_id != null ? String(r.rows[0].venta_id) : null;
 }
+
+/** Venta de tienda (Con Sentido) vinculada a una parte de cuenta dividida, si la hay (no anulada). */
+export async function ventaTiendaDeParte(parteId: string, client?: Ejecutor): Promise<string | null> {
+  const db = client ?? pool;
+  const r = await db.query(`SELECT id FROM con_sentido_ventas WHERE parte_id = $1 AND estado <> 'anulada'`, [parteId]);
+  return r.rows[0]?.id != null ? String(r.rows[0].id) : null;
+}

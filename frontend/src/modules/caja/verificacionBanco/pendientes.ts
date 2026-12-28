@@ -1,6 +1,6 @@
 import { ApiError, apiFetch } from "../../../shared/api/client";
 import type { MetodoPagoValor } from "../../../shared/components/SelectorMetodoPago";
-import type { EstadoVerificacion, PagoMismoMonto, PendienteVista, TipoPendiente } from "./tipos";
+import type { EstadoPendiente, EstadoVerificacion, PagoMismoMonto, PendienteVista, TipoPendiente } from "./tipos";
 
 const BASE = "/caja/cobros-pendientes";
 
@@ -83,10 +83,14 @@ export type Clavero = ReturnType<typeof crearClavero>;
 
 export const AVISO_YA_REGISTRADO = "Este cobro ya quedó registrado o en revisión; mira la barra";
 
+/** El pendiente devuelto ya no está esperando: se registró o quedó en revisión (no se vuelve a mandar). */
+export const yaRegistradoORevision = (estado: EstadoPendiente) => estado === "registrado" || estado === "revisar";
+
 /**
  * `crearPendiente` con la clave del clavero; `huella` identifica el contenido del cobro (por defecto, todo el cuerpo).
- * Si la misma clave ya quedó registrada, registrándose o en revisión, el cobro se da por hecho (el formulario se
- * cierra con un aviso): nunca se vuelve a mandar con otra clave. Solo un `cancelado` suelta la clave.
+ * Si la misma clave ya quedó registrada o en revisión se devuelve tal cual (el llamador muestra
+ * AVISO_YA_REGISTRADO) y la clave se conserva: un reintento devuelve el mismo cobro, nunca uno nuevo.
+ * Solo un `cancelado` suelta la clave sin haber quedado hecho.
  */
 export async function crearPendienteConClavero(
   clavero: Clavero,
@@ -101,8 +105,7 @@ export async function crearPendienteConClavero(
       clavero.soltar(llave);
       throw new ApiError("CONFLICT", "Ese cobro fue cancelado; vuelve a intentarlo");
     }
-    clavero.soltar(llave);
-    if (r.estado === "registrado" || r.estado === "revisar") window.alert(AVISO_YA_REGISTRADO);
+    if (!yaRegistradoORevision(r.estado)) clavero.soltar(llave);
     return r;
   } catch (err) {
     if (err instanceof ApiError && /cancelado/i.test(err.message)) clavero.soltar(llave);

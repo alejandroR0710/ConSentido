@@ -41,15 +41,17 @@ import { ResumenCuentasParte } from "../components/ResumenCuentasParte";
 import { BADGE_POR_ESTADO, BORDE_POR_ESTADO, ETIQUETA_POR_ESTADO, estadoAgregadoOrden } from "../estadoOrden";
 import { facturaAReciboProps } from "../factura";
 import { formatCantidad } from "../format";
-import type { PendienteVista } from "../../caja/verificacionBanco/tipos";
+import type { EstadoPendiente, PendienteVista } from "../../caja/verificacionBanco/tipos";
 import { combinarMesasConOrdenes } from "../ocupacionMesas";
 import { useEdicionPendiente } from "../../caja/verificacionBanco/edicionPendiente";
 import { useEstadoBanco } from "../../caja/verificacionBanco/EstadoBancoContext";
 import {
   cancelarPendiente,
   crearClavero,
+  AVISO_YA_REGISTRADO,
   crearPendienteConClavero,
   montoBancoDe,
+  yaRegistradoORevision,
 } from "../../caja/verificacionBanco/pendientes";
 
 const POLL_MS = 8000;
@@ -575,7 +577,7 @@ export function MigaoPage() {
       };
       const montoBancoItems = montoBancoDe(pagoItems, totalSeleccionados + propinaItemsMonto);
       if (verificacionActiva && montoBancoItems > 0) {
-        await crearPendienteConClavero(clavero, `items:${ordenSeleccionadaId}`, {
+        const pendienteItems = await crearPendienteConClavero(clavero, `items:${ordenSeleccionadaId}`, {
           tipo: "migao_items",
           referenciaId: ordenSeleccionadaId,
           payload: cuerpoItems,
@@ -583,7 +585,7 @@ export function MigaoPage() {
         });
         setModalPagarItemsAbierto(false);
         setCantidadesSeleccionadas({});
-        cerrarCobroTrasPendiente(ordenSeleccionadaId, montoBancoItems);
+        cerrarCobroTrasPendiente(ordenSeleccionadaId, montoBancoItems, pendienteItems.estado);
         await cargarOrdenes();
         return;
       }
@@ -674,9 +676,13 @@ export function MigaoPage() {
 
   /** Tras dejar un cobro "listo para verificación": se cierra la vista de cobro sin dejarla minimizada
    *  (la cuenta queda con su ⏳ en la lista y bloqueada en el servidor hasta que llegue la transferencia). */
-  function cerrarCobroTrasPendiente(ordenId: string, montoBanco: number) {
+  function cerrarCobroTrasPendiente(ordenId: string, montoBanco: number, estado: EstadoPendiente) {
     descartar(ordenId);
-    setMensaje(`⏳ Esperando la transferencia de ${formatMoney(montoBanco)}. La factura se imprime después desde el historial.`);
+    setMensaje(
+      yaRegistradoORevision(estado)
+        ? AVISO_YA_REGISTRADO
+        : `⏳ Esperando la transferencia de ${formatMoney(montoBanco)}. La factura se imprime después desde el historial.`,
+    );
     setDetalle(null);
     setOrdenSeleccionadaId(null);
     reiniciarDivision();
@@ -696,13 +702,13 @@ export function MigaoPage() {
       const montoBancoCierre = esAdministrativo ? 0 : montoBancoDe(pago, totalConDescuento + propinaMonto);
       if (verificacionActiva && montoBancoCierre > 0) {
         // Parte por banco: queda "listo para verificación" y se cobra al llegar la transferencia.
-        await crearPendienteConClavero(clavero, `cerrar:${ordenSeleccionadaId}`, {
+        const pendienteCierre = await crearPendienteConClavero(clavero, `cerrar:${ordenSeleccionadaId}`, {
           tipo: "migao_cerrar",
           referenciaId: ordenSeleccionadaId,
           payload: { dividir: false, ...pagoConRecibido, descuentoPorcentaje: descuentoCierre, ...propinaCierre },
           montoBanco: montoBancoCierre,
         });
-        cerrarCobroTrasPendiente(ordenSeleccionadaId, montoBancoCierre);
+        cerrarCobroTrasPendiente(ordenSeleccionadaId, montoBancoCierre, pendienteCierre.estado);
         await cargarOrdenes();
         return;
       }
@@ -983,6 +989,8 @@ export function MigaoPage() {
         return;
       }
       let pendienteCreado: number | null = null;
+      // El peor estado de los pendientes del abono (registrado/revisar = ya estaba hecho).
+      let estadoPendiente: EstadoPendiente = "esperando";
       for (const parte of cuenta.partes) {
         const form = abonoForms[parte.id];
         if (!form || form.montoPagarAhora <= 0) continue;
@@ -1008,20 +1016,21 @@ export function MigaoPage() {
               };
         const montoBancoAbono = montoBancoDe(form.pago, totalAbono(form));
         if (partesBanco.includes(parte)) {
-          await crearPendienteConClavero(clavero, `abono:${parte.id}`, {
+          const pendienteAbono = await crearPendienteConClavero(clavero, `abono:${parte.id}`, {
             tipo: "migao_abono",
             referenciaId: parte.id,
             payload: input,
             montoBanco: montoBancoAbono,
           });
           pendienteCreado = montoBancoAbono;
+          if (yaRegistradoORevision(pendienteAbono.estado)) estadoPendiente = pendienteAbono.estado;
           continue;
         }
         cuentaActual = await migaoApi.registrarAbono(parte.id, input);
         if (form.pago.metodoPago !== "efectivo") huboBanco = true;
       }
       if (pendienteCreado !== null) {
-        cerrarCobroTrasPendiente(ordenSeleccionadaId, pendienteCreado);
+        cerrarCobroTrasPendiente(ordenSeleccionadaId, pendienteCreado, estadoPendiente);
         await cargarOrdenes();
         return;
       }

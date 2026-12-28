@@ -105,8 +105,9 @@ async function emparejarYAvisarUnaVez(): Promise<void> {
 
   // 0. Cobros pendientes de verificación: se registran al llegar su pago (antes del emparejamiento
   //    normal, así el cobro recién registrado ya queda vinculado y no se toma como cobro libre).
+  let retenidos = new Set<number>();
   try {
-    await procesarPendientes(v.cobros);
+    retenidos = await procesarPendientes(v.cobros);
   } catch (err) {
     console.error("[verificacion_banco] cobros pendientes", err);
   }
@@ -155,7 +156,8 @@ async function emparejarYAvisarUnaVez(): Promise<void> {
   const cobros = agruparCobros(await repo.listarFilasBanco(v.cobros));
   const excluidos = await repo.listarExclusiones(cobros.flatMap((c) => c.filas.map((f) => f.id)));
   const libres = await repo.listarPagosLibres(v.pagos);
-  const pares = emparejarAutomatico(cobros, libres, excluidos);
+  // Sin los pagos que se le retuvieron a un pendiente por servirle también a un cobro normal.
+  const pares = emparejarAutomatico(cobros, libres.filter((p) => !retenidos.has(p.id)), excluidos);
   const emparejados = new Set(pares.map((p) => p.cobroClave));
   for (const par of pares) {
     const cobro = cobros.find((c) => c.clave === par.cobroClave)!;

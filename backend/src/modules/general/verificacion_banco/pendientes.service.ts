@@ -215,9 +215,14 @@ export async function crearPendienteService(
  * Corre dentro de la corrida única del emparejamiento: registra los pendientes cuyo pago llegó
  * (coincidencia única en las dos direcciones) y avisa una vez de los que llevan 15 min esperando.
  */
-export async function procesarPendientes(desdeCobros?: Date): Promise<void> {
+/**
+ * Devuelve los pagos que se dejaron sin emparejar porque también le sirven a un cobro normal: el
+ * emparejamiento normal tampoco debe tomarlos (los dos lados quedan 🔀 hasta que la cajera elija).
+ */
+export async function procesarPendientes(desdeCobros?: Date): Promise<Set<number>> {
+  const retenidos = new Set<number>();
   const esperando = await pRepo.listarPendientes({ estados: ["esperando"] });
-  if (esperando.length === 0) return;
+  if (esperando.length === 0) return retenidos;
 
   const masViejo = Math.min(...esperando.map((p) => p.creadoEn.getTime()));
   const libres = await repo.listarPagosLibres(new Date(masViejo - 30 * MIN_MS));
@@ -226,7 +231,10 @@ export async function procesarPendientes(desdeCobros?: Date): Promise<void> {
   const registrados = new Set<number>();
   for (const par of pares) {
     // El pago también le sirve a un cobro normal sin vincular: queda 🔀 para que la cajera elija.
-    if (disputados.has(par.pagoId)) continue;
+    if (disputados.has(par.pagoId)) {
+      retenidos.add(par.pagoId);
+      continue;
+    }
     try {
       const r = await ejecutarPendiente(par.pendienteId, par.pagoId);
       if (r === "registrado" || r === "revisar") registrados.add(par.pendienteId);
@@ -246,6 +254,7 @@ export async function procesarPendientes(desdeCobros?: Date): Promise<void> {
       cuerpo: `Cobro por banco de ${pesos(p.montoBanco)} esperando transferencia hace ${ALARMA_MIN} min`,
     });
   }
+  return retenidos;
 }
 
 /** Pagos que son candidatos de algún cobro normal (ya registrado) sin pago ni verificación manual. */
@@ -265,14 +274,34 @@ export function estaEnProceso(id: number): boolean {
   return enProceso.has(id);
 }
 
+/** Ventas de un abono de Migao leídas ANTES de registrar: la de la parte y la de tienda (venta combinada). */
+interface VentasPrevias {
+  venta: string | null;
+  tienda: string | null;
+}
+
+async function ventasPrevias(p: PendienteFila): Promise<VentasPrevias> {
+  if (p.tipo !== "migao_abono" || !p.referenciaId) return { venta: null, tienda: null };
+  try {
+    return {
+      venta: await pRepo.ventaDeParte(p.referenciaId),
+      tienda: await pRepo.ventaTiendaDeParte(p.referenciaId),
+    };
+  } catch (err) {
+    console.error("[verificacion_banco] no se pudieron leer las ventas de la parte", p.id, err);
+    return { venta: null, tienda: null };
+  }
+}
+
 /**
- * Filas que se sabe que son de este registro por su referencia: la venta de Migao (y el lado de tienda
- * de una venta combinada) o la referencia del ingreso de caja. null si no se conoce.
+ * Filas que se sabe que son de este registro por su referencia: la venta de Migao (en un abono también
+ * el lado de tienda de esa parte) o la referencia del ingreso de caja. null si no se conoce.
  */
-async function referenciaDelRegistro(
+function referenciaDelRegistro(
   p: PendienteFila,
   resultado: unknown,
-): Promise<((f: FilaBanco) => boolean) | null> {
+  previas: VentasPrevias,
+): ((f: FilaBanco) => boolean) | null {
   if (p.tipo === "caja_ingreso") {
     const pl = p.payload as any;
     if (!pl?.referenciaEntidad || pl?.referenciaId == null) return null;
@@ -280,15 +309,21 @@ async function referenciaDelRegistro(
     const ref = String(pl.referenciaId);
     return (f) => f.refEntidad === ent && f.refId === ref;
   }
-  let ventaId: string | null = null;
   if (p.tipo === "migao_cerrar" || p.tipo === "migao_items") {
+    // cerrarOrden/pagarItems no escriben filas de tienda: solo la venta de la mesa.
     const v = (resultado as any)?.venta?.id;
-    ventaId = v != null ? String(v) : null;
-  } else if (p.tipo === "migao_abono" && p.referenciaId) {
-    ventaId = await pRepo.ventaDeParte(p.referenciaId);
+    if (v == null) return null;
+    const ventaId = String(v);
+    return (f) => f.refEntidad === "ventas" && f.refId === ventaId;
   }
-  if (!ventaId) return null;
-  return (f) => (f.refEntidad === "ventas" && f.refId === ventaId) || f.refEntidad === "con_sentido_ventas";
+  if (p.tipo === "migao_abono") {
+    const { venta, tienda } = previas;
+    if (!venta && !tienda) return null;
+    return (f) =>
+      (venta != null && f.refEntidad === "ventas" && f.refId === venta) ||
+      (tienda != null && f.refEntidad === "con_sentido_ventas" && f.refId === tienda);
+  }
+  return null;
 }
 
 /**
@@ -296,13 +331,13 @@ async function referenciaDelRegistro(
  * referencia esperada o cuyo cobro (misma referencia y hora) no pasa del monto por banco. Si no se
  * pueden leer, se asume que sí (nunca dejar para reintentar algo que pudo quedar registrado).
  */
-async function registroEscrito(p: PendienteFila, desde: Date): Promise<boolean> {
+async function registroEscrito(p: PendienteFila, desde: Date, previas: VentasPrevias): Promise<boolean> {
   try {
     const libres = (await repo.movimientosBancoDeUsuarioDesde(p.usuarioId, desde)).filter(
       (f) => f.pagoId == null && !f.manual,
     );
     if (libres.length === 0) return false;
-    const deRef = await referenciaDelRegistro(p, null);
+    const deRef = referenciaDelRegistro(p, null, previas);
     if (deRef && libres.some(deRef)) return true;
     const m = centavos(p.montoBanco);
     return agruparCobros(libres).some((c) => centavos(c.monto) <= m);
@@ -370,6 +405,8 @@ export async function ejecutarPendiente(
     let desde: Date | null = null;
     let ids: number[] | null = null;
     let resultado: unknown = null;
+    // Antes del registro: la venta de tienda de la parte se lee como estaba (el abono la puede cambiar).
+    const previas = await ventasPrevias(p);
     try {
       desde = await repo.ahoraDb();
       resultado = await EJECUTORES[p.tipo].ejecutar(p);
@@ -377,7 +414,7 @@ export async function ejecutarPendiente(
     } catch (err) {
       // Algunos servicios hacen COMMIT y luego fallan leyendo la respuesta: si ya escribió filas de
       // banco, el cobro SÍ quedó registrado y no puede quedar para reintentar (sería doble registro).
-      const escrito = desde != null && (await registroEscrito(p, desde));
+      const escrito = desde != null && (await registroEscrito(p, desde, previas));
       if (!escrito) {
         // Sin turno abierto, mesa ya cerrada, stock…: queda para revisar, el pago sigue apartado.
         await pRepo.actualizarPendiente(pool, id, {
@@ -407,7 +444,7 @@ export async function ejecutarPendiente(
       const todas = await repo.movimientosBancoDeUsuarioDesde(p.usuarioId, desde!);
       const propias = ids ? todas.filter((f) => ids!.includes(f.id)) : [];
       nuevas = propias.length > 0 ? propias : todas;
-      deReferencia = await referenciaDelRegistro(p, resultado);
+      deReferencia = referenciaDelRegistro(p, resultado, previas);
     } catch (err) {
       console.error("[verificacion_banco] no se pudieron leer las filas del registro", id, err);
     }

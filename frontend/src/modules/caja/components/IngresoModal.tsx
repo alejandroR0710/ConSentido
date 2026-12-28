@@ -26,8 +26,10 @@ import { formatCantidad } from "../../migao/format";
 import {
   cancelarPendiente,
   crearClavero,
+  AVISO_YA_REGISTRADO,
   crearPendienteConClavero,
   montoBancoDe,
+  yaRegistradoORevision,
 } from "../verificacionBanco/pendientes";
 import { useEstadoBanco } from "../verificacionBanco/EstadoBancoContext";
 import { cajaApi, type ItemIngresoInput, type RegistrarIngresoResultado } from "../api";
@@ -410,6 +412,13 @@ export function IngresoModal({
     onCerrar();
   }
 
+  /** La misma clave ya quedó registrada o en revisión: no se minimiza ni se vuelve a mandar; se avisa en el formulario. */
+  function avisarYaRegistrado() {
+    yaRegistradoRef.current = true;
+    descartar(id);
+    setError(AVISO_YA_REGISTRADO);
+  }
+
   /** Guarda el formulario tal cual bajo su id — a diferencia de Migao, no hay
    *  nada "fresco" que repedir al backend, así que esto es todo lo que hace
    *  falta para poder restaurarlo después (ver spec 2026-10-11). Se salta si
@@ -532,12 +541,16 @@ export function IngresoModal({
           await cancelarPendienteViejo();
           const montoBancoAbono = montoBancoDe(pago, totalCombinadoMesa);
           if (verificacionActiva && montoBancoAbono > 0) {
-            await crearPendienteConClavero(clavero, "unico", {
+            const pendienteAbono = await crearPendienteConClavero(clavero, "unico", {
               tipo: "migao_abono",
               referenciaId: parteIdFinal,
               payload: cuerpoAbono,
               montoBanco: montoBancoAbono,
             });
+            if (yaRegistradoORevision(pendienteAbono.estado)) {
+              avisarYaRegistrado();
+              return;
+            }
             cerrarTrasPendiente();
             return;
           }
@@ -604,12 +617,16 @@ export function IngresoModal({
       await cancelarPendienteViejo();
       const montoBancoIngreso = montoBancoDe(pago, montoNeto);
       if (verificacionActiva && montoBancoIngreso > 0) {
-        await crearPendienteConClavero(clavero, "unico", {
+        const pendienteIngreso = await crearPendienteConClavero(clavero, "unico", {
           tipo: "caja_ingreso",
           payload: cuerpoIngreso,
           montoBanco: montoBancoIngreso,
           extra: extraCotizacion,
         });
+        if (yaRegistradoORevision(pendienteIngreso.estado)) {
+          avisarYaRegistrado();
+          return;
+        }
         cerrarTrasPendiente();
         return;
       }

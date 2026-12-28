@@ -13,8 +13,10 @@ import { useEstadoBanco } from "../../caja/verificacionBanco/EstadoBancoContext"
 import {
   cancelarPendiente,
   crearClavero,
+  AVISO_YA_REGISTRADO,
   crearPendienteConClavero,
   montoBancoDe,
+  yaRegistradoORevision,
 } from "../../caja/verificacionBanco/pendientes";
 
 interface Producto {
@@ -261,12 +263,17 @@ export function NuevaVentaModal({
       if (verificacionActiva && montoBanco > 0) {
         // Parte por banco: queda "listo para verificación", se registra al llegar la transferencia.
         // La huella ignora id/fecha (cambian en cada clic): el mismo cobro reusa la clave.
-        await crearPendienteConClavero(
+        const pendiente = await crearPendienteConClavero(
           clavero,
           "unico",
           { tipo: "con_sentido_venta", payload: venta, montoBanco },
           JSON.stringify({ ...venta, id: 0, fecha: "" }),
         );
+        if (yaRegistradoORevision(pendiente.estado)) {
+          // Se avisa en el formulario (la misma clave devuelve el mismo cobro: no se duplica al reintentar).
+          setError(AVISO_YA_REGISTRADO);
+          return;
+        }
         onCerrar();
         return;
       }

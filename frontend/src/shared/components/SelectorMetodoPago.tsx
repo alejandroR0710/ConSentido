@@ -1,30 +1,20 @@
 import { formatMoney } from "../format/money";
 import { MoneyInput } from "./MoneyInput";
 
-// `referenciaBanco`: últimos 4 caracteres del ID de la transferencia. El
-// backend la exige en todo pago recibido que lleve algo por banco.
+// `referenciaBanco` ya no se pide (el pago por banco se verifica contra el
+// correo del banco); el campo queda opcional por compatibilidad.
 export type MetodoPagoValor =
   | { metodoPago: "efectivo" | "banco"; referenciaBanco?: string }
   | { metodoPago: "mixto"; montoEfectivo: number; montoBanco: number; referenciaBanco?: string };
 
-const REFERENCIA_BANCO_REGEX = /^[A-Z0-9]{4}$/;
-
-function llevaBanco(pago: MetodoPagoValor) {
-  return pago.metodoPago === "banco" || (pago.metodoPago === "mixto" && pago.montoBanco > 0);
+/** Ya no se exige referencia: la parte banco está completa con solo el monto. */
+export function faltaReferenciaBanco(_pago: MetodoPagoValor) {
+  return false;
 }
 
-/** true si el pago lleva algo por banco y todavía no tiene los 4 caracteres
- *  de la transferencia — para deshabilitar el botón de cobrar. */
-export function faltaReferenciaBanco(pago: MetodoPagoValor) {
-  const valida = REFERENCIA_BANCO_REGEX.test(pago.referenciaBanco ?? "");
-  // A medio escribir tampoco sirve (el backend rechaza el formato), aunque el
-  // mixto todavía no tenga monto en banco.
-  return (llevaBanco(pago) && !valida) || (Boolean(pago.referenciaBanco) && !valida);
-}
-
-/** Lo que hay que sumarle al cuerpo del pago que se manda al backend. */
-export function referenciaBancoPayload(pago: MetodoPagoValor): { referenciaBanco?: string } {
-  return llevaBanco(pago) && pago.referenciaBanco ? { referenciaBanco: pago.referenciaBanco } : {};
+/** Ya no se manda referencia. */
+export function referenciaBancoPayload(_pago: MetodoPagoValor): { referenciaBanco?: string } {
+  return {};
 }
 
 interface SelectorMetodoPagoProps {
@@ -34,8 +24,7 @@ interface SelectorMetodoPagoProps {
    *  de una parte de la cuenta ya calculado), se muestra cuánto llevan sumado
    *  los dos montos mientras el cajero reparte — así sabe si falta o sobra. */
   totalFijo?: number;
-  /** Pide los últimos 4 del ID de la transferencia al elegir Banco/Mixto.
-   *  Solo en pagos que se RECIBEN — los egresos lo apagan. */
+  /** @deprecated Ya no se pide referencia; se ignora. */
   pedirReferenciaBanco?: boolean;
 }
 
@@ -54,26 +43,20 @@ const METODOS: { valor: MetodoPagoValor["metodoPago"]; label: string; icono: str
  * efectivo y parte en banco. El backend lo descompone en 1-2 movimientos ya
  * puros — este selector solo recolecta esos dos montos.
  */
-export function SelectorMetodoPago({ value, onChange, totalFijo, pedirReferenciaBanco = true }: SelectorMetodoPagoProps) {
+export function SelectorMetodoPago({ value, onChange, totalFijo }: SelectorMetodoPagoProps) {
   const sumaMixta = value.metodoPago === "mixto" ? value.montoEfectivo + value.montoBanco : 0;
   const cuadra = totalFijo === undefined || Math.abs(sumaMixta - totalFijo) < 0.01;
   const repartoListo = cuadra && value.metodoPago === "mixto" && value.montoEfectivo > 0 && value.montoBanco > 0;
-  const mostrarReferencia = pedirReferenciaBanco && value.metodoPago !== "efectivo";
-  const referencia = value.referenciaBanco ?? "";
-  const referenciaIncompleta = pedirReferenciaBanco && faltaReferenciaBanco(value);
+  const mostrarBanco = value.metodoPago !== "efectivo";
   const esMixto = value.metodoPago === "mixto";
   const mixtoSinBanco = value.metodoPago === "mixto" && value.montoBanco <= 0;
-  const bancoPendiente = referenciaIncompleta || mixtoSinBanco;
   const montoPorBanco = value.metodoPago === "mixto" ? value.montoBanco : totalFijo;
 
   function seleccionar(metodo: MetodoPagoValor["metodoPago"]) {
-    // La referencia ya escrita se conserva al cambiar entre Banco y Mixto; en
-    // Efectivo no aplica y se descarta.
-    const referenciaBanco = metodo === "efectivo" ? undefined : value.referenciaBanco;
     onChange(
       metodo === "mixto"
-        ? { metodoPago: "mixto", montoEfectivo: totalFijo ?? 0, montoBanco: 0, referenciaBanco }
-        : { metodoPago: metodo, referenciaBanco },
+        ? { metodoPago: "mixto", montoEfectivo: totalFijo ?? 0, montoBanco: 0 }
+        : { metodoPago: metodo },
     );
   }
 
@@ -153,18 +136,14 @@ export function SelectorMetodoPago({ value, onChange, totalFijo, pedirReferencia
         </div>
       )}
 
-      {mostrarReferencia && (
+      {mostrarBanco && (
         // Mismo formato que la CalculadoraVuelta ("💵 Parte en efectivo · A
-        // cobrar"), para que en un mixto las dos partes se lean igual. En
-        // mixto queda ámbar desde el inicio (aunque banco todavía esté en $0):
-        // la parte por banco sigue pendiente hasta tener monto y referencia.
-        <label
+        // cobrar"). En mixto queda ámbar mientras banco siga en $0.
+        <div
           className={`flex flex-col gap-2 rounded-lg border-2 p-3 ${
-            bancoPendiente
+            mixtoSinBanco
               ? "border-amber-400 bg-amber-50 dark:border-amber-600 dark:bg-amber-950/20"
-              : referencia.length === 4
-                ? "border-brand-green-600 bg-brand-green-50 dark:border-brand-green-500 dark:bg-brand-green-700/20"
-                : "border-brand-vanilla-dark dark:border-brand-green-700"
+              : "border-brand-green-600 bg-brand-green-50 dark:border-brand-green-500 dark:bg-brand-green-700/20"
           }`}
         >
           <span className="flex items-center justify-between gap-2 text-xs">
@@ -178,53 +157,12 @@ export function SelectorMetodoPago({ value, onChange, totalFijo, pedirReferencia
               </span>
             )}
           </span>
-          <span className="flex items-center gap-1.5 text-sm font-semibold text-brand-ink dark:text-brand-vanilla">
-            Referencia de la transferencia
-            <span className="text-xs font-normal text-red-600 dark:text-red-400">(obligatorio)</span>
-          </span>
-          <span className="text-xs leading-snug text-brand-ink/75 dark:text-brand-vanilla/75">
-            Pídele al cliente el comprobante del pago (Nequi, Bancolombia, Daviplata, etc.) y escribe los{" "}
-            <strong>últimos 4 caracteres</strong> del número de referencia o ID de la transacción. Pueden ser letras,
-            números o las dos cosas.
-          </span>
-          <span className="text-xs leading-snug text-brand-ink/60 dark:text-brand-vanilla/60">
-            Sirve para comprobar después, contra el extracto del banco, que el pago sí llegó.
-          </span>
-          <input
-            value={referencia}
-            onChange={(e) =>
-              onChange({
-                ...value,
-                referenciaBanco: e.target.value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 4),
-              })
-            }
-            placeholder="Ej: 7A2F"
-            // Sin maxLength a propósito: el navegador cortaría lo pegado ANTES
-            // de quitar guiones/espacios ("7a-2f9" quedaría "7A2"). El límite de
-            // 4 ya lo aplica el onChange, después de limpiar.
-            autoComplete="off"
-            autoCapitalize="characters"
-            spellCheck={false}
-            className={`${claseMonto} font-mono tracking-[0.3em] uppercase`}
-          />
-          {mixtoSinBanco ? (
+          {mixtoSinBanco && (
             <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
               Escribe arriba cuánto paga por banco.
             </span>
-          ) : referenciaIncompleta ? (
-            <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-              {referencia.length === 0
-                ? "Escribe los 4 caracteres para poder registrar el pago."
-                : `Faltan ${4 - referencia.length} de 4 caracteres.`}
-            </span>
-          ) : (
-            referencia.length === 4 && (
-              <span className="text-xs font-medium text-brand-green-700 dark:text-brand-vanilla">
-                ✓ Referencia completa: {referencia}
-              </span>
-            )
           )}
-        </label>
+        </div>
       )}
     </div>
   );

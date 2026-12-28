@@ -8,7 +8,8 @@ import { ModalImprimir } from "../../../shared/components/ModalImprimir";
 import { formatMoney as formatearMoneda } from "../../../shared/format/money";
 import { EditarMetodoPagoModal } from "../../../shared/components/EditarMetodoPagoModal";
 import { useRegistrarRefresco } from "../../../shared/refresh/RefrescoContext";
-import { cajaApi, type CategoriaGasto, type ModuloOrigenSlug, type MovimientoCaja, type ResumenTurno } from "../api";
+import { cajaApi, type CategoriaGasto, type ItemIngresoInput, type ModuloOrigenSlug, type MovimientoCaja, type ResumenTurno } from "../api";
+import { useEdicionPendiente } from "../verificacionBanco/edicionPendiente";
 import { useEstadoBanco } from "../verificacionBanco/EstadoBancoContext";
 import { EstadoBancoIcono } from "../verificacionBanco/EstadoBancoIcono";
 import type { EstadoVerificacion } from "../verificacionBanco/tipos";
@@ -97,6 +98,24 @@ export function CajaPage() {
     setModalAbierto("ingreso");
     limpiarPendienteDeRestaurar();
   }, [pendienteDeRestaurar, limpiarPendienteDeRestaurar]);
+  // "Editar" un cobro en revisar (ver edicionPendiente.tsx): el formulario se abre con lo que tenía el cobro.
+  const [edicionIngreso, setEdicionIngreso] = useState<{
+    pendienteId: number;
+    valores: { motivo?: string; items?: ItemIngresoInput[]; descuentoPorcentaje?: number };
+  } | null>(null);
+  useEdicionPendiente(["caja_ingreso"], (p) => {
+    const cuerpo = (p.payload ?? {}) as {
+      motivo?: string;
+      items?: ItemIngresoInput[];
+      descuentoPorcentaje?: number;
+    };
+    setEdicionIngreso({
+      pendienteId: p.id,
+      valores: { motivo: cuerpo.motivo, items: cuerpo.items, descuentoPorcentaje: cuerpo.descuentoPorcentaje },
+    });
+    setSnapshotIngresoRestaurado(null);
+    setModalAbierto("ingreso");
+  });
   const [movimientoEditando, setMovimientoEditando] = useState<MovimientoCaja | null>(null);
   const [movimientoAAnular, setMovimientoAAnular] = useState<MovimientoCaja | null>(null);
   const [movimientoAEditarCompleto, setMovimientoAEditarCompleto] = useState<MovimientoCaja | null>(null);
@@ -652,11 +671,14 @@ export function CajaPage() {
 
       {modalAbierto === "ingreso" && (
         <IngresoModal
-          key={snapshotIngresoRestaurado?.id ?? "nuevo"}
+          key={snapshotIngresoRestaurado?.id ?? (edicionIngreso ? `edicion-${edicionIngreso.pendienteId}` : "nuevo")}
           origen={{ tipo: "caja" }}
+          valoresIniciales={edicionIngreso?.valores}
+          cancelarPendienteId={edicionIngreso?.pendienteId}
           onCerrar={() => {
             setModalAbierto(null);
             setSnapshotIngresoRestaurado(null);
+            setEdicionIngreso(null);
           }}
           onRegistrado={cargarResumenDeTurnoActual}
           snapshotRestaurado={snapshotIngresoRestaurado ?? undefined}

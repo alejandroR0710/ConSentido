@@ -5,6 +5,7 @@ import { formatMoney } from "../../../shared/format/money";
 import { BotonFactura } from "../../migao/components/BotonFactura";
 import { NuevaVentaModal } from "../components/NuevaVentaModal";
 import { conSentidoApi } from "../api";
+import { useEdicionPendiente } from "../../caja/verificacionBanco/edicionPendiente";
 
 const DIAS_SEMANA = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 const MESES = [
@@ -82,6 +83,8 @@ export function VentasPage() {
   const [ventas, setVentas] = useState<any[]>([]);
   const [productos, setProductos] = useState<any[]>([]);
   const [modalAbierto, setModalAbierto] = useState(false);
+  // "Editar" un cobro en revisar (evento cobro-pendiente:editar): abre la venta precargada.
+  const [edicion, setEdicion] = useState<{ id: number; venta: any; k: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ventasExpandidas, setVentasExpandidas] = useState<Set<string>>(new Set());
 
@@ -139,6 +142,11 @@ export function VentasPage() {
       clearInterval(intervalo);
     };
   }, []);
+
+  useEdicionPendiente(["con_sentido_venta"], (p) => {
+    setEdicion({ id: p.id, venta: p.payload, k: Date.now() });
+    setModalAbierto(true);
+  });
 
   function alternarVenta(ventaId: string) {
     const nuevas = new Set(ventasExpandidas);
@@ -377,10 +385,16 @@ export function VentasPage() {
         </div>
       )}
 
-      {modalAbierto && (
+      {modalAbierto && (!edicion || productos.length > 0) && (
         <NuevaVentaModal
+          key={edicion?.k ?? "nueva"}
           productos={productos}
-          onCerrar={() => setModalAbierto(false)}
+          valoresIniciales={edicion?.venta}
+          cancelarPendienteId={edicion?.id}
+          onCerrar={() => {
+            setModalAbierto(false);
+            setEdicion(null);
+          }}
           onGuardar={guardarVenta}
         />
       )}

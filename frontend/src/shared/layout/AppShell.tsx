@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet } from "react-router-dom";
+import { EdicionPendienteRouter } from "../../modules/caja/verificacionBanco/edicionPendiente";
 import { EstadoBancoProvider } from "../../modules/caja/verificacionBanco/EstadoBancoContext";
 import { PanelVerificacionBanco } from "../../modules/caja/verificacionBanco/PanelVerificacionBanco";
 import { desbloquearAudio } from "../../modules/migao/beep";
@@ -79,6 +80,7 @@ export function AppShell() {
   return (
     <RefrescoProvider>
       <EstadoBancoProvider>
+      <EdicionPendienteRouter />
       <CuentasMinimizadasProvider>
         <IngresosMinimizadosProvider>
         {tieneAccesoTotal(usuario.roles) && <ComponenteAlarmaPedidos />}

@@ -21,8 +21,14 @@ import {
 import { conSentidoApi, type ProductoConSentido } from "../../con_sentido/api";
 import { SelectorMesaVisual } from "../../con_sentido/components/SelectorMesaVisual";
 import { BotonFactura } from "../../migao/components/BotonFactura";
-import { migaoApi, type CuentaParte, type OrdenItem } from "../../migao/api";
+import { migaoApi, type CuentaParte, type OrdenItem, type RegistrarAbonoInput } from "../../migao/api";
 import { formatCantidad } from "../../migao/format";
+import {
+  cancelarPendiente,
+  crearPendiente,
+  montoBancoDe,
+  nuevaClavePendiente,
+} from "../verificacionBanco/pendientes";
 import { cajaApi, type ItemIngresoInput, type RegistrarIngresoResultado } from "../api";
 import { SugerenciasProducto } from "./SugerenciasProducto";
 import { facturaCajaAReciboProps } from "../factura";
@@ -44,7 +50,11 @@ interface IngresoModalProps {
   valoresIniciales?: {
     motivo?: string;
     items?: ItemIngresoInput[];
+    descuentoPorcentaje?: number;
   };
+  // Pendiente viejo (cobro en "revisar" que se está editando): se cancela justo antes de registrar
+  // o de crear el nuevo pendiente.
+  cancelarPendienteId?: number;
   // Formulario minimizado que se está restaurando — tiene prioridad sobre
   // valoresIniciales (que solo aplica al abrir en blanco desde una cotización).
   snapshotRestaurado?: IngresoMinimizado;
@@ -89,6 +99,7 @@ export function IngresoModal({
   vincularMesaInicial,
   onVinculado,
   onAbrirReservaTaller,
+  cancelarPendienteId,
 }: IngresoModalProps) {
   const { minimizar, descartar } = useIngresosMinimizados();
   // Mismo id si se está restaurando (para que minimizar de nuevo pise la
@@ -131,7 +142,9 @@ export function IngresoModal({
         ? valoresIniciales!.items!.map((i) => ({ key: siguienteKeyLinea++, ...i }))
         : [lineaVacia()],
   );
-  const [descuentoPorcentaje, setDescuentoPorcentaje] = useState(f?.descuentoPorcentaje ?? 0);
+  const [descuentoPorcentaje, setDescuentoPorcentaje] = useState(
+    f?.descuentoPorcentaje ?? valoresIniciales?.descuentoPorcentaje ?? 0,
+  );
   const [pago, setPago] = useState<MetodoPagoValor>(f?.pago ?? { metodoPago: "efectivo" });
   const [montoRecibido, setMontoRecibido] = useState(f?.montoRecibido ?? 0);
   // Propina del cobro combinado (solo aplica vinculando a mesa desde acá,
@@ -369,6 +382,20 @@ export function IngresoModal({
   // registrado como uno a medio llenar — eso duplicaría la venta al
   // restaurarlo y volver a registrar.
   const yaRegistradoRef = useRef(false);
+  // Clave de idempotencia del cobro pendiente: una por formulario, los reintentos la reusan.
+  const [clavePendiente] = useState(nuevaClavePendiente);
+  const pendienteViejoCanceladoRef = useRef(false);
+  async function cancelarPendienteViejo() {
+    if (!cancelarPendienteId || pendienteViejoCanceladoRef.current) return;
+    await cancelarPendiente(cancelarPendienteId, "Editado antes de volver a enviarlo");
+    pendienteViejoCanceladoRef.current = true;
+  }
+  /** Cobro por banco guardado como pendiente: el formulario se cierra sin quedar minimizado ni mostrar factura. */
+  function cerrarTrasPendiente() {
+    yaRegistradoRef.current = true;
+    descartar(id);
+    onCerrar();
+  }
 
   /** Guarda el formulario tal cual bajo su id — a diferencia de Migao, no hay
    *  nada "fresco" que repedir al backend, así que esto es todo lo que hace
@@ -467,8 +494,7 @@ export function IngresoModal({
           // que entrando desde acá en vez de desde allá.
           const montoRecibidoEfectivo = montoEnEfectivo > 0 ? montoRecibido : undefined;
           const propinaInput = propinaMesa > 0 ? { monto: propinaMesa } : undefined;
-          const cuentaActual = await migaoApi.registrarAbono(
-            parteIdFinal,
+          const cuerpoAbono: RegistrarAbonoInput =
             pago.metodoPago === "mixto"
               ? {
                   metodoPago: "mixto",
@@ -484,8 +510,21 @@ export function IngresoModal({
                   propina: propinaInput,
                   montoRecibidoEfectivo,
                   ...referenciaBancoPayload(pago),
-                },
-          );
+                };
+          await cancelarPendienteViejo();
+          const montoBancoAbono = montoBancoDe(pago, totalCombinadoMesa);
+          if (montoBancoAbono > 0) {
+            await crearPendiente({
+              tipo: "migao_abono",
+              referenciaId: parteIdFinal,
+              payload: cuerpoAbono,
+              montoBanco: montoBancoAbono,
+              clave: clavePendiente,
+            });
+            cerrarTrasPendiente();
+            return;
+          }
+          const cuentaActual = await migaoApi.registrarAbono(parteIdFinal, cuerpoAbono);
           yaRegistradoRef.current = true;
           if (pago.metodoPago !== "efectivo") window.dispatchEvent(new Event("verificacion-banco:revisar"));
           setCobradoOk({ ventaMesaId: cuentaActual.venta.id, parteId: parteIdFinal });
@@ -536,7 +575,7 @@ export function IngresoModal({
               },
             ];
       const montoRecibidoEfectivo = montoEnEfectivo > 0 ? montoRecibido : undefined;
-      const creado = await cajaApi.registrarIngreso({
+      const cuerpoIngreso = {
         motivo: motivo.trim() || undefined,
         descuentoPorcentaje: descuentoPorcentaje > 0 ? descuentoPorcentaje : undefined,
         items,
@@ -544,7 +583,20 @@ export function IngresoModal({
           ? { ...pago, montoRecibidoEfectivo }
           : { metodoPago: pago.metodoPago, monto: montoNeto, montoRecibidoEfectivo }),
         ...referenciaBancoPayload(pago),
-      });
+      };
+      await cancelarPendienteViejo();
+      const montoBancoIngreso = montoBancoDe(pago, montoNeto);
+      if (montoBancoIngreso > 0) {
+        await crearPendiente({
+          tipo: "caja_ingreso",
+          payload: cuerpoIngreso,
+          montoBanco: montoBancoIngreso,
+          clave: clavePendiente,
+        });
+        cerrarTrasPendiente();
+        return;
+      }
+      const creado = await cajaApi.registrarIngreso(cuerpoIngreso);
       // Antes de esperar onRegistrado (puede tardar) y antes de que
       // setResultado llegue a commitearse — si el modal se desmonta en el
       // medio, guardarComoMinimizado ya no debe guardar nada bajo este id.
@@ -777,7 +829,11 @@ export function IngresoModal({
             disabled={registrando || !puedeRegistrar}
             className="w-full rounded-md bg-brand-green-700 px-4 py-3 font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
           >
-            {registrando ? "Cobrando..." : `Cobrar ${formatMoney(totalCombinadoMesa)}`}
+            {registrando
+              ? "Cobrando..."
+              : montoBancoDe(pago, totalCombinadoMesa) > 0
+                ? "Listo para verificación"
+                : `Cobrar ${formatMoney(totalCombinadoMesa)}`}
           </button>
         </>
       )}
@@ -1161,7 +1217,13 @@ export function IngresoModal({
             disabled={registrando || !puedeRegistrar}
             className="w-full rounded-md bg-brand-green-700 px-4 py-3 font-semibold text-brand-vanilla hover:bg-brand-green-600 disabled:opacity-60"
           >
-            {registrando ? "Guardando..." : vincularAMesa ? "Vincular a la mesa" : "Registrar ingreso"}
+            {registrando
+              ? "Guardando..."
+              : vincularAMesa
+                ? "Vincular a la mesa"
+                : montoBancoDe(pago, montoNeto) > 0
+                  ? "Listo para verificación"
+                  : "Registrar ingreso"}
           </button>
         </>
       )}

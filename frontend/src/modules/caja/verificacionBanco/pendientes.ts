@@ -47,3 +47,8 @@ export const pagosMismoMonto = (movimientoId: number) =>
 
 export const cambiarPagoDeCobro = (movimientoId: number, pagoId: number) =>
   conRefresco(apiFetch<EstadoVerificacion>(`${BASE}/cambiar-pago`, { method: "POST", body: { movimientoId, pagoId } }));
+
+/** Clave de idempotencia de un formulario de cobro (se genera una vez y se reusa en los reintentos). */
+export function nuevaClavePendiente(): string {
+  return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}

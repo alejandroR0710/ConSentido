@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ApiError } from "../../../shared/api/client";
 import { Modal } from "../../../shared/components/Modal";
 import {
@@ -9,6 +9,12 @@ import {
 } from "../../../shared/components/SelectorMetodoPago";
 import { formatMoney } from "../../../shared/format/money";
 import { preciosConMayorista, textoMayorista } from "../mayorista";
+import {
+  cancelarPendiente,
+  crearPendiente,
+  montoBancoDe,
+  nuevaClavePendiente,
+} from "../../caja/verificacionBanco/pendientes";
 
 interface Producto {
   id: string;
@@ -59,10 +65,42 @@ interface NuevaVentaModalProps {
   productos: Producto[];
   onCerrar: () => void;
   onGuardar: (venta: any) => Promise<void>;
+  // Cuerpo de una venta guardada como pendiente (para "Editar" un cobro en revisar): precarga el carrito.
+  valoresIniciales?: any;
+  // Pendiente viejo que se cancela justo antes de crear el nuevo (o de registrar la venta).
+  cancelarPendienteId?: number;
 }
 
-export function NuevaVentaModal({ productos, onCerrar, onGuardar }: NuevaVentaModalProps) {
-  const [carrito, setCarrito] = useState<ItemCarrito[]>([]);
+function carritoInicial(venta: any, productos: Producto[]): ItemCarrito[] {
+  const items: any[] = Array.isArray(venta?.items) ? venta.items : [];
+  return items.map((it, i) => {
+    const producto = it.productoId ? (productos.find((p) => p.id === it.productoId) ?? null) : null;
+    return {
+      id: `edit-${i}-${Date.now()}`,
+      producto,
+      descripcionOtro: producto ? "" : String(it.producto ?? ""),
+      cantidad: Number(it.cantidad) || 1,
+      precioUnitario: Number(it.precioUnitario) || 0,
+      precioManual: true,
+      observacionInventario: String(it.observacionInventario ?? ""),
+      moduloOrigenSlug: it.moduloOrigenSlug,
+    };
+  });
+}
+
+export function NuevaVentaModal({
+  productos,
+  onCerrar,
+  onGuardar,
+  valoresIniciales,
+  cancelarPendienteId,
+}: NuevaVentaModalProps) {
+  const [carrito, setCarrito] = useState<ItemCarrito[]>(() =>
+    valoresIniciales ? carritoInicial(valoresIniciales, productos) : [],
+  );
+  // Una sola clave por formulario: los reintentos no duplican el pendiente.
+  const [clave] = useState(nuevaClavePendiente);
+  const pendienteViejoCanceladoRef = useRef(false);
   const [busqueda, setBusqueda] = useState("");
   const [pago, setPago] = useState<MetodoPagoValor>({ metodoPago: "efectivo" });
   const [registrando, setRegistrando] = useState(false);
@@ -213,9 +251,18 @@ export function NuevaVentaModal({ productos, onCerrar, onGuardar }: NuevaVentaMo
         fecha: new Date().toISOString(),
       };
 
+      if (cancelarPendienteId && !pendienteViejoCanceladoRef.current) {
+        await cancelarPendiente(cancelarPendienteId, "Editado antes de volver a enviarlo");
+        pendienteViejoCanceladoRef.current = true;
+      }
+      const montoBanco = montoBancoDe(pago, total);
+      if (montoBanco > 0) {
+        // Parte por banco: queda "listo para verificación", se registra al llegar la transferencia.
+        await crearPendiente({ tipo: "con_sentido_venta", payload: venta, montoBanco, clave });
+        onCerrar();
+        return;
+      }
       await onGuardar(venta);
-      // Cobro con parte por banco: el panel de verificación revisa Gmail ya.
-      if (pago.metodoPago !== "efectivo") window.dispatchEvent(new Event("verificacion-banco:revisar"));
       setCarrito([]);
       setBusqueda("");
       setPago({ metodoPago: "efectivo" });
@@ -506,7 +553,11 @@ export function NuevaVentaModal({ productos, onCerrar, onGuardar }: NuevaVentaMo
         disabled={registrando || !puedeRegistrar}
         className="mt-4 w-full rounded-md bg-brand-green-600 px-4 py-3 font-semibold text-white hover:bg-brand-green-700 disabled:opacity-60"
       >
-        {registrando ? "Guardando..." : `Registrar venta (${carrito.length} item${carrito.length !== 1 ? "s" : ""})`}
+        {registrando
+          ? "Guardando..."
+          : montoBancoDe(pago, total) > 0
+            ? "Listo para verificación"
+            : `Registrar venta (${carrito.length} item${carrito.length !== 1 ? "s" : ""})`}
       </button>
     </Modal>
   );

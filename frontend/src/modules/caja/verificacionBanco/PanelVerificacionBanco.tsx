@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError } from "../../../shared/api/client";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { obtenerEstado, revisarAhora } from "./api";
 import type { CobroVista, EstadoVerificacion } from "./tipos";
@@ -20,21 +21,16 @@ function leerCerrados(): string[] {
 }
 
 function formatoMonto(n: number): string {
-  const entero = Number.isInteger(n);
-  return (
-    "$" +
-    n.toLocaleString("es-CO", {
-      minimumFractionDigits: entero ? 0 : 2,
-      maximumFractionDigits: 2,
-    })
-  );
+  const [ent, dec] = n.toFixed(2).split(".");
+  const miles = ent.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `$${miles}${dec === "00" ? "" : "," + dec}`;
 }
 
 function formatoHora(iso: string): string {
   return new Date(iso).toLocaleTimeString("es-CO", {
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false,
+    hourCycle: "h23",
     timeZone: "America/Bogota",
   });
 }
@@ -65,19 +61,32 @@ export function PanelVerificacionBanco() {
   const [ocultosOk, setOcultosOk] = useState<string[]>([]);
   const [ahora, setAhora] = useState(() => Date.now());
   const enVuelo = useRef(false);
-  const timersOk = useRef(new Set<string>());
+  const pendiente = useRef(false);
+  const prohibido = useRef(false);
+  const timersOk = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const consultar = useCallback(async (fn: () => Promise<EstadoVerificacion>) => {
-    if (enVuelo.current) return;
+    if (prohibido.current) return;
+    if (enVuelo.current) {
+      pendiente.current = true;
+      return;
+    }
     enVuelo.current = true;
     try {
       setEstado(await fn());
-    } catch {
-      // Sin permiso (403) o error de red: no se muestra nada.
-      setEstado(null);
+    } catch (err) {
+      // Sin permiso: se limpia y se deja de sondear. Otro error: se conserva lo último.
+      if (err instanceof ApiError && err.code === "FORBIDDEN") {
+        prohibido.current = true;
+        setEstado(null);
+      }
     } finally {
       enVuelo.current = false;
       setAhora(Date.now());
+      if (pendiente.current && !prohibido.current) {
+        pendiente.current = false;
+        void consultar(revisarAhora);
+      }
     }
   }, []);
 
@@ -121,10 +130,20 @@ export function PanelVerificacionBanco() {
   useEffect(() => {
     for (const clave of clavesOk ? clavesOk.split("|") : []) {
       if (timersOk.current.has(clave)) continue;
-      timersOk.current.add(clave);
-      setTimeout(() => setOcultosOk((prev) => [...prev, clave]), OCULTAR_OK_MS);
+      timersOk.current.set(
+        clave,
+        setTimeout(() => setOcultosOk((prev) => [...prev, clave]), OCULTAR_OK_MS),
+      );
     }
   }, [clavesOk]);
+
+  useEffect(() => {
+    const timers = timersOk.current;
+    return () => {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
 
   function cerrar(clave: string) {
     const nuevos = [...cerrados, clave];

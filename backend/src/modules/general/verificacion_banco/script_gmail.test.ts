@@ -31,3 +31,17 @@ test("si llamar rechaza, la siguiente llamada tras 4000 ms vuelve a intentar", a
   await c.f();
   assert.equal(c.llamadas(), 2);
 });
+
+test("una llamada aún pendiente a los 5000 ms se reutiliza", async () => {
+  let t = 0;
+  let n = 0;
+  let fin!: () => void;
+  const f = crearLlamador(() => { n++; return new Promise<void>((r) => { fin = r; }); }, () => t);
+  const a = f();
+  t = 5000;
+  const b = f();
+  assert.equal(n, 1);
+  assert.equal(a, b);
+  fin();
+  await a;
+});

@@ -9,12 +9,19 @@ export function crearLlamador(
 ): () => Promise<void> {
   let ultima: Promise<void> | null = null;
   let inicio = 0;
+  let enVuelo = false;
   return () => {
     const t = ahora();
-    if (ultima && t - inicio <= LAPSO_MS) return ultima;
+    if (ultima && (enVuelo || t - inicio <= LAPSO_MS)) return ultima;
     inicio = t;
-    ultima = llamar();
-    return ultima;
+    enVuelo = true;
+    const p = llamar();
+    ultima = p;
+    p.then(
+      () => { if (ultima === p) enVuelo = false; },
+      () => { if (ultima === p) enVuelo = false; },
+    );
+    return p;
   };
 }
 

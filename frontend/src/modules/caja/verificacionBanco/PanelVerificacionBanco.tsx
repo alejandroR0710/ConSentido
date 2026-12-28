@@ -10,7 +10,7 @@ const CLAVE_CERRADOS = "verificacion-banco:cerrados";
 const REVISAR_MS = 4_000;
 const MAX_ESPERA_MS = 3 * 60_000;
 const VIGENCIA_MS = 15 * 60_000;
-const OCULTAR_OK_MS = 8_000;
+const OCULTAR_OK_MS = 30_000;
 
 function leerCerrados(): string[] {
   try {

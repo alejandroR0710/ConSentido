@@ -6,7 +6,7 @@ import type { EstadoVerificacion, PendienteVista } from "./tipos";
 
 const SONDEO_MS = 30_000;
 const SONDEO_MIOS_ACTIVOS_MS = 10_000;
-const OCULTAR_OK_MS = 8_000;
+const OCULTAR_OK_MS = 30_000;
 
 interface Valor {
   /** Estado de la verificación (null sin permiso general.caja.ver o antes de la primera carga). */

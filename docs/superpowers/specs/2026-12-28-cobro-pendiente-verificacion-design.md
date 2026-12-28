@@ -171,8 +171,8 @@ Tabla nueva `cobros_pendientes_banco` (InnoDB, utf8mb4_0900_as_cs), migración a
   ya no está activa, se registra igual a su nombre.
 - **Doble clic:** el cliente manda una clave de idempotencia (uuid) al crear el pendiente; el servidor ignora
   duplicados.
-- **pagarAhora (ingreso + mesa):** un solo pendiente de tipo `caja_ingreso_mesa` que al registrarse hace exactamente
-  lo mismo que hoy hace el botón (misma atomicidad que el flujo actual).
+- **pagarAhora (ingreso + mesa):** hoy ese botón vincula la mesa y luego hace un abono de Migao sobre la parte; el
+  pendiente es de tipo `migao_abono` sobre esa parte (la vinculación ocurre antes, igual que hoy).
 - **Registrado no se revierte** desde el pendiente: se usan los flujos normales de anular.
 - **Refresco:** el frontend consulta cada 30 s y al instante tras cada acción (mismo evento que el panel actual).
   Los pendientes `registrado`/`cancelado` de más de 30 días se pueden ignorar en las vistas; no se borran.

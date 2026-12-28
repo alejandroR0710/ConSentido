@@ -3,7 +3,7 @@ import { ApiError } from "../../../shared/api/client";
 import { Modal } from "../../../shared/components/Modal";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { desvincular, verificarManual } from "./api";
-import { formatoMonto } from "./formato";
+import { formatoMonto, puedeVerificarBanco } from "./formato";
 import type { CobroVista, EstadoCobro, EstadoVerificacion } from "./tipos";
 import { VincularPagoModal } from "./VincularPagoModal";
 
@@ -16,8 +16,6 @@ const ICONOS: Record<EstadoCobro, { icono: string; titulo: string }> = {
   sin_conexion: { icono: "📡", titulo: "Sin conexión con Gmail: no se puede verificar" },
 };
 
-const ROLES_ACCION = ["Root", "Super Root", "Cajero"];
-
 interface Props {
   cobro: CobroVista;
   estado: EstadoVerificacion;
@@ -25,7 +23,7 @@ interface Props {
 
 export function EstadoBancoIcono({ cobro, estado }: Props) {
   const { usuario } = useAuth();
-  const puedeActuar = usuario?.roles.some((r) => ROLES_ACCION.includes(r)) ?? false;
+  const puedeActuar = puedeVerificarBanco(usuario?.roles);
   const [menu, setMenu] = useState(false);
   const [eligiendoPago, setEligiendoPago] = useState(false);
   const [pagoElegido, setPagoElegido] = useState<EstadoVerificacion["pagosSinVincular"][number] | null>(null);

@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { ApiError } from "../../../shared/api/client";
 import { Modal } from "../../../shared/components/Modal";
 import { descartarPago, obtenerEstado } from "../verificacionBanco/api";
-import { formatoFechaHora, formatoMonto } from "../verificacionBanco/formato";
+import { useAuth } from "../../../shared/auth/useAuth";
+import { formatoFechaHora, formatoMonto, puedeVerificarBanco } from "../verificacionBanco/formato";
 import type { EstadoVerificacion } from "../verificacionBanco/tipos";
 import { VincularPagoModal } from "../verificacionBanco/VincularPagoModal";
 
@@ -13,6 +14,8 @@ const BOTON =
   "rounded-md border border-brand-vanilla-dark px-2 py-1 text-xs text-brand-ink/70 hover:bg-brand-green-50 dark:border-brand-green-700 dark:text-brand-vanilla/70 dark:hover:bg-brand-green-700/40";
 
 export function PagosSinVincularPage() {
+  const { usuario } = useAuth();
+  const puedeActuar = puedeVerificarBanco(usuario?.roles);
   const [estado, setEstado] = useState<EstadoVerificacion | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [vinculando, setVinculando] = useState<Pago | null>(null);
@@ -31,9 +34,13 @@ export function PagosSinVincularPage() {
 
   useEffect(() => {
     void cargar();
+    const id = setInterval(() => void cargar(), 30_000);
     const alEvento = () => void cargar();
     window.addEventListener("verificacion-banco:revisar", alEvento);
-    return () => window.removeEventListener("verificacion-banco:revisar", alEvento);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("verificacion-banco:revisar", alEvento);
+    };
   }, [cargar]);
 
   async function descartar() {
@@ -97,12 +104,16 @@ export function PagosSinVincularPage() {
                         <td className="p-2">{p.cuenta}</td>
                         <td className="p-2">{formatoFechaHora(p.fechaPago)}</td>
                         <td className="flex gap-2 p-2">
-                          <button className={BOTON} onClick={() => setVinculando(p)}>
-                            Vincular
-                          </button>
-                          <button className={BOTON} onClick={() => setDescartando(p)}>
-                            Descartar
-                          </button>
+                          {puedeActuar && (
+                            <>
+                              <button className={BOTON} onClick={() => setVinculando(p)}>
+                                Vincular
+                              </button>
+                              <button className={BOTON} onClick={() => setDescartando(p)}>
+                                Descartar
+                              </button>
+                            </>
+                          )}
                         </td>
                       </tr>
                     ))}

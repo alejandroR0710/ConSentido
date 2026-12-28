@@ -23,3 +23,9 @@ export function formatoFechaHora(iso: string): string {
     timeZone: "America/Bogota",
   });
 }
+
+const ROLES_VERIFICAR_BANCO = ["Root", "Super Root", "Cajero"];
+
+export function puedeVerificarBanco(roles: string[] | undefined): boolean {
+  return roles?.some((r) => ROLES_VERIFICAR_BANCO.includes(r)) ?? false;
+}

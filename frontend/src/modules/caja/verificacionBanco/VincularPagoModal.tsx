@@ -39,9 +39,10 @@ export function VincularPagoModal({ pago, cobros, preseleccion = [], onCerrar, o
       return ra - rb || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
 
-  const suma = candidatos.filter((c) => elegidos.includes(c.clave)).reduce((s, c) => s + c.monto, 0);
+  const seleccion = candidatos.filter((c) => elegidos.includes(c.clave));
+  const suma = seleccion.reduce((s, c) => s + c.monto, 0);
   const excede = Math.round(suma * 100) > Math.round(pago.saldo * 100);
-  const puedeConfirmar = elegidos.length > 0 && !excede && !guardando;
+  const puedeConfirmar = seleccion.length > 0 && !excede && !guardando;
 
   function alternar(clave: string) {
     setElegidos((prev) => (prev.includes(clave) ? prev.filter((x) => x !== clave) : [...prev, clave]));
@@ -51,7 +52,7 @@ export function VincularPagoModal({ pago, cobros, preseleccion = [], onCerrar, o
     setGuardando(true);
     setError(null);
     try {
-      const ids = candidatos.filter((c) => elegidos.includes(c.clave)).flatMap((c) => c.movimientoIds);
+      const ids = seleccion.flatMap((c) => c.movimientoIds);
       await vincular(pago.id, ids);
       window.dispatchEvent(new Event("verificacion-banco:revisar"));
       onVinculado();

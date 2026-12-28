@@ -161,7 +161,7 @@ export function CajaPage() {
       }
     };
     void cargarEstadoBanco();
-    const id = setInterval(() => void cargarEstadoBanco(), POLL_MS);
+    const id = setInterval(() => void cargarEstadoBanco(), 30_000);
     window.addEventListener("verificacion-banco:revisar", cargarEstadoBanco);
     return () => {
       cancelado = true;

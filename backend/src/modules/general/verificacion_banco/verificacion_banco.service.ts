@@ -9,6 +9,7 @@ import {
   EstadoCobro,
   estadoDe,
   PagoLibre,
+  REGLAS,
   SIN_CONEXION_MIN,
   TipoCobro,
 } from "./emparejamiento";
@@ -40,6 +41,8 @@ export interface EstadoVerificacion {
 }
 
 const DIA_MS = 24 * 60 * 60 * 1000;
+// Push de "Transferencia sin confirmar" solo hasta 1 h después de vencido el cobro (evita ráfagas de cobros viejos).
+const AVISO_SIN_PAGO_MAX_MIN = 60;
 
 /** Ventanas: cobros desde max(config.desde, ahora-24h); pagos libres 3 días antes. */
 function ventanas(desdeConfig: Date, ahora: Date) {
@@ -180,6 +183,8 @@ async function emparejarYAvisarUnaVez(): Promise<void> {
   const pagosActuales = pares.length > 0 ? await repo.listarPagosLibres(v.pagos) : libres;
   for (const c of cobros) {
     if (c.pagoId != null || c.manual || emparejados.has(c.clave)) continue;
+    // Solo cobros recientes: los de hace horas no se avisan por push (siguen en "Cobros sin pago").
+    if ((ahora.getTime() - c.createdAt.getTime()) / 60000 > REGLAS[c.tipo].venceMin + AVISO_SIN_PAGO_MAX_MIN) continue;
     const ops = candidatos(c, pagosActuales, excluidos).length;
     if (estadoDe(c, ops, ahora, latido) !== "sin_pago") continue;
     if (!(await repo.marcarAlerta(`${c.clave}:sin_pago`))) continue;

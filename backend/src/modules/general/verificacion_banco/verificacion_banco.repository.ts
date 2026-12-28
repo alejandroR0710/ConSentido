@@ -193,3 +193,74 @@ export async function obtenerMontosPagos(ids: number[]): Promise<{ id: number; m
   const r = await pool.query(`SELECT id, monto FROM pagos_bancolombia WHERE id = ANY($1)`, [ids]);
   return r.rows.map((p: any) => ({ id: Number(p.id), monto: Number(p.monto) }));
 }
+
+/** Todas las filas de banco-ingreso de los cobros a los que pertenecen los movimientos dados. */
+export async function filasDeCobros(client: PoolClient, movimientoIds: number[]): Promise<FilaBanco[]> {
+  if (movimientoIds.length === 0) return [];
+  const semillas = await client.query(
+    `SELECT id, referencia_entidad, referencia_id, created_at FROM movimientos_caja
+      WHERE id = ANY($1) AND tipo = 'ingreso' AND metodo_pago = 'banco'`,
+    [movimientoIds],
+  );
+  const ids = new Set<number>();
+  for (const s of semillas.rows) {
+    ids.add(Number(s.id));
+    if (s.referencia_entidad && s.referencia_id) {
+      const hermanas = await client.query(
+        `SELECT id FROM movimientos_caja
+          WHERE tipo = 'ingreso' AND metodo_pago = 'banco'
+            AND referencia_entidad = $1 AND referencia_id = $2 AND created_at = $3`,
+        [s.referencia_entidad, s.referencia_id, s.created_at],
+      );
+      for (const h of hermanas.rows) ids.add(Number(h.id));
+    }
+  }
+  if (ids.size === 0) return [];
+  const r = await client.query(
+    `SELECT mc.id, mc.monto, mc.created_at, m.slug AS modulo_slug,
+            mc.referencia_entidad, mc.referencia_id, mc.usuario_id,
+            v.pago_id, (vm.movimiento_caja_id IS NOT NULL) AS manual
+       FROM movimientos_caja mc
+       LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
+       LEFT JOIN pagos_bancolombia_vinculos v ON v.movimiento_caja_id = mc.id
+       LEFT JOIN verificacion_banco_manual vm ON vm.movimiento_caja_id = mc.id
+      WHERE mc.id = ANY($1)
+      ORDER BY mc.created_at, mc.id`,
+    [[...ids]],
+  );
+  return r.rows.map((f: any) => ({
+    id: Number(f.id),
+    monto: Number(f.monto),
+    createdAt: f.created_at,
+    moduloSlug: f.modulo_slug ?? null,
+    refEntidad: f.referencia_entidad ?? null,
+    refId: f.referencia_id ?? null,
+    usuarioId: f.usuario_id ?? null,
+    pagoId: f.pago_id != null ? Number(f.pago_id) : null,
+    manual: Boolean(Number(f.manual)),
+  }));
+}
+
+/** Bloquea la fila del pago y devuelve su saldo libre (monto - vínculos con movimiento). */
+export async function saldoDePagoBloqueado(
+  client: PoolClient,
+  pagoId: number,
+): Promise<{ descartado: boolean; saldo: number } | null> {
+  const p = await client.query(`SELECT monto, descartado FROM pagos_bancolombia WHERE id = $1 FOR UPDATE`, [pagoId]);
+  if (p.rows.length === 0) return null;
+  const s = await client.query(
+    `SELECT COALESCE(SUM(monto), 0) AS usado FROM pagos_bancolombia_vinculos
+      WHERE pago_id = $1 AND movimiento_caja_id IS NOT NULL`,
+    [pagoId],
+  );
+  const centavos = (n: unknown) => Math.round(Number(n) * 100);
+  return {
+    descartado: Boolean(Number(p.rows[0].descartado)),
+    saldo: (centavos(p.rows[0].monto) - centavos(s.rows[0].usado)) / 100,
+  };
+}
+
+export async function nombreDeUsuario(usuarioId: string): Promise<string> {
+  const r = await pool.query(`SELECT nombre FROM usuarios WHERE id = $1`, [usuarioId]);
+  return r.rows[0]?.nombre ?? "Un usuario";
+}

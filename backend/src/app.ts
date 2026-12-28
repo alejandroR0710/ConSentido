@@ -9,6 +9,7 @@ import { cajaRouter } from "./modules/general/caja/caja.routes";
 import { concretoRouter } from "./modules/concreto/concreto.routes";
 import { conSentidoRouter } from "./modules/con_sentido/con_sentido.routes";
 import { insumosRouter } from "./modules/insumos/insumos.routes";
+import { verificacionBancoRouter } from "./modules/general/verificacion_banco/verificacion_banco.routes";
 import { entradaBancolombiaRouter } from "./modules/general/verificacion_banco/entrada.routes";
 import { integracionEcommerceRouter } from "./modules/integracion_ecommerce/integracion_ecommerce.routes";
 import { notificacionesRouter } from "./modules/general/notificaciones/notificaciones.routes";
@@ -92,6 +93,7 @@ export function createApp() {
   app.use("/api/v1/auth", authRouter);
   app.use("/api/v1/con-sentido", conSentidoRouter);
   app.use("/api/v1/insumos", insumosRouter);
+  app.use("/api/v1/caja/verificacion-banco", verificacionBancoRouter);
   app.use("/api/v1/caja", cajaRouter);
   app.use("/api/v1/migao", migaoRouter);
   app.use("/api/v1/velas", velasRouter);

@@ -9,7 +9,7 @@ import { formatMoney as formatearMoneda } from "../../../shared/format/money";
 import { EditarMetodoPagoModal } from "../../../shared/components/EditarMetodoPagoModal";
 import { useRegistrarRefresco } from "../../../shared/refresh/RefrescoContext";
 import { cajaApi, type CategoriaGasto, type ModuloOrigenSlug, type MovimientoCaja, type ResumenTurno } from "../api";
-import { obtenerEstado } from "../verificacionBanco/api";
+import { useEstadoBanco } from "../verificacionBanco/EstadoBancoContext";
 import { EstadoBancoIcono } from "../verificacionBanco/EstadoBancoIcono";
 import type { EstadoVerificacion } from "../verificacionBanco/tipos";
 import { BotonFactura } from "../../migao/components/BotonFactura";
@@ -104,7 +104,7 @@ export function CajaPage() {
   const [entregaTurnoAbierta, setEntregaTurnoAbierta] = useState(false);
 
   // Verificación de transferencias (informativa). Sin permiso o apagada: queda null.
-  const [estadoBanco, setEstadoBanco] = useState<EstadoVerificacion | null>(null);
+  const { estado: estadoBanco } = useEstadoBanco();
   const cobroPorMovimiento = new Map<number, EstadoVerificacion["cobros"][number]>();
   for (const c of estadoBanco?.activa ? estadoBanco.cobros : []) {
     for (const id of c.movimientoIds) cobroPorMovimiento.set(Number(id), c);
@@ -149,26 +149,6 @@ export function CajaPage() {
       /* cuadro informativo — si falla, simplemente se queda en $0 */
     }
   }
-
-  useEffect(() => {
-    let cancelado = false;
-    const cargarEstadoBanco = async () => {
-      try {
-        const e = await obtenerEstado();
-        if (!cancelado) setEstadoBanco(e);
-      } catch {
-        // Sin permiso o sin conexión: la pantalla sigue sin los íconos.
-      }
-    };
-    void cargarEstadoBanco();
-    const id = setInterval(() => void cargarEstadoBanco(), 30_000);
-    window.addEventListener("verificacion-banco:revisar", cargarEstadoBanco);
-    return () => {
-      cancelado = true;
-      clearInterval(id);
-      window.removeEventListener("verificacion-banco:revisar", cargarEstadoBanco);
-    };
-  }, []);
 
   useEffect(() => {
     cargarCategorias();

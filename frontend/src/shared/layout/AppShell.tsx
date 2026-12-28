@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet } from "react-router-dom";
+import { EstadoBancoProvider } from "../../modules/caja/verificacionBanco/EstadoBancoContext";
 import { PanelVerificacionBanco } from "../../modules/caja/verificacionBanco/PanelVerificacionBanco";
 import { desbloquearAudio } from "../../modules/migao/beep";
 import { ComponenteAlarmaPedidos } from "../../modules/pedidos/components/ComponenteAlarmaPedidos";
@@ -77,6 +78,7 @@ export function AppShell() {
 
   return (
     <RefrescoProvider>
+      <EstadoBancoProvider>
       <CuentasMinimizadasProvider>
         <IngresosMinimizadosProvider>
         {tieneAccesoTotal(usuario.roles) && <ComponenteAlarmaPedidos />}
@@ -159,6 +161,7 @@ export function AppShell() {
         <PanelVerificacionBanco />
         </IngresosMinimizadosProvider>
       </CuentasMinimizadasProvider>
+      </EstadoBancoProvider>
     </RefrescoProvider>
   );
 }

@@ -21,6 +21,7 @@ import {
   pagosMismoMonto,
   reintentarPendiente,
   vistaDePendiente,
+  vistasDePendientesDeUsuario,
 } from "./pendientes.service";
 import { calcularEstado, emparejarYAvisar, enSerie } from "./verificacion_banco.service";
 
@@ -49,6 +50,15 @@ cobrosPendientesRouter.post(
     // Si el pago ya había llegado, se registra de una vez (fuera de la respuesta).
     void emparejarYAvisar().catch((err) => console.error("[verificacion_banco] emparejar tras crear pendiente", err));
     created(res, vista);
+  }),
+);
+
+// Pendientes del usuario actual (para los chips de la barra): solo requiere sesión, así un vendedor
+// sin general.caja.ver también ve los suyos.
+cobrosPendientesRouter.get(
+  "/mios",
+  asyncHandler(async (req: Request, res: Response) => {
+    ok(res, await vistasDePendientesDeUsuario(req.auth!.usuarioId));
   }),
 );
 

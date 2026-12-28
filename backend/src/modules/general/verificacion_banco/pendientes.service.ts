@@ -436,6 +436,24 @@ export async function vistasDePendientes(libres: (PagoLibre & { pagador: string 
   return armarVistas([...activos, ...recientes], libres);
 }
 
+/**
+ * Pendientes del usuario: activos (esperando/registrando/revisar) y los registrados/cancelados en los
+ * últimos 2 min (para mostrar el ✅ un momento). Solo requiere sesión: no depende de general.caja.ver.
+ */
+export async function vistasDePendientesDeUsuario(usuarioId: string): Promise<PendienteVista[]> {
+  const activos = await pRepo.listarPendientes({ estados: ["esperando", "registrando", "revisar"] });
+  const resueltos = await pRepo.listarPendientes({
+    estados: ["registrado", "cancelado"],
+    desde: new Date(Date.now() - DIA_MS),
+  });
+  const corte = Date.now() - 2 * MIN_MS;
+  const propios = [
+    ...activos.filter((f) => f.usuarioId === usuarioId),
+    ...resueltos.filter((f) => f.usuarioId === usuarioId && f.resueltoEn != null && f.resueltoEn.getTime() >= corte),
+  ];
+  return armarVistas(propios, []);
+}
+
 async function armarVistas(
   filas: PendienteFila[],
   libres: (PagoLibre & { pagador?: string })[],

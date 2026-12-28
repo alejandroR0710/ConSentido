@@ -9,11 +9,12 @@ import {
 } from "../../../shared/components/SelectorMetodoPago";
 import { formatMoney } from "../../../shared/format/money";
 import { preciosConMayorista, textoMayorista } from "../mayorista";
+import { useEstadoBanco } from "../../caja/verificacionBanco/EstadoBancoContext";
 import {
   cancelarPendiente,
-  crearPendiente,
+  crearClavero,
+  crearPendienteConClavero,
   montoBancoDe,
-  nuevaClavePendiente,
 } from "../../caja/verificacionBanco/pendientes";
 
 interface Producto {
@@ -99,7 +100,8 @@ export function NuevaVentaModal({
     valoresIniciales ? carritoInicial(valoresIniciales, productos) : [],
   );
   // Una sola clave por formulario: los reintentos no duplican el pendiente.
-  const [clave] = useState(nuevaClavePendiente);
+  const [clavero] = useState(crearClavero);
+  const { verificacionActiva } = useEstadoBanco();
   const pendienteViejoCanceladoRef = useRef(false);
   const [busqueda, setBusqueda] = useState("");
   const [pago, setPago] = useState<MetodoPagoValor>({ metodoPago: "efectivo" });
@@ -256,9 +258,15 @@ export function NuevaVentaModal({
         pendienteViejoCanceladoRef.current = true;
       }
       const montoBanco = montoBancoDe(pago, total);
-      if (montoBanco > 0) {
+      if (verificacionActiva && montoBanco > 0) {
         // Parte por banco: queda "listo para verificación", se registra al llegar la transferencia.
-        await crearPendiente({ tipo: "con_sentido_venta", payload: venta, montoBanco, clave });
+        // La huella ignora id/fecha (cambian en cada clic): el mismo cobro reusa la clave.
+        await crearPendienteConClavero(
+          clavero,
+          "unico",
+          { tipo: "con_sentido_venta", payload: venta, montoBanco },
+          JSON.stringify({ ...venta, id: 0, fecha: "" }),
+        );
         onCerrar();
         return;
       }
@@ -555,7 +563,7 @@ export function NuevaVentaModal({
       >
         {registrando
           ? "Guardando..."
-          : montoBancoDe(pago, total) > 0
+          : verificacionActiva && montoBancoDe(pago, total) > 0
             ? "Listo para verificación"
             : `Registrar venta (${carrito.length} item${carrito.length !== 1 ? "s" : ""})`}
       </button>

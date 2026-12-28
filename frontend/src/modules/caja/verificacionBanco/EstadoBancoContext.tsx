@@ -13,13 +13,15 @@ interface Valor {
   estado: EstadoVerificacion | null;
   /** Pendientes del usuario actual para los chips (el ✅ ya se oculta solo a los 8 s). */
   chips: PendienteVista[];
+  /** La verificación de transferencias está encendida (según /mios): si no, los cobros se registran normal. */
+  verificacionActiva: boolean;
   /** Consulta ya: `revisar` además pide al servidor revisar el correo (POST /revisar). */
   consultar: (revisar?: boolean) => void;
   /** Solo /estado (con revisar del correo), sin tocar /mios: para el sondeo rápido del panel. */
   consultarSoloEstado: (revisar?: boolean) => void;
 }
 
-const Contexto = createContext<Valor>({ estado: null, chips: [], consultar: () => {}, consultarSoloEstado: () => {} });
+const Contexto = createContext<Valor>({ estado: null, chips: [], verificacionActiva: false, consultar: () => {}, consultarSoloEstado: () => {} });
 
 export function useEstadoBanco(): Valor {
   return useContext(Contexto);
@@ -32,6 +34,7 @@ export function useEstadoBanco(): Valor {
 export function EstadoBancoProvider({ children }: { children: ReactNode }) {
   const [estado, setEstado] = useState<EstadoVerificacion | null>(null);
   const [mios, setMios] = useState<PendienteVista[]>([]);
+  const [activaMios, setActivaMios] = useState(false);
   const [ocultosOk, setOcultosOk] = useState<number[]>([]);
   const enVuelo = useRef(false);
   const pendiente = useRef(false);
@@ -68,7 +71,10 @@ export function EstadoBancoProvider({ children }: { children: ReactNode }) {
     try {
       const r = await misPendientes();
       // Una respuesta más vieja no pisa a una más nueva.
-      if (mi === secMios.current) setMios(r);
+      if (mi === secMios.current) {
+        setMios(r.pendientes);
+        setActivaMios(r.activa);
+      }
     } catch {
       // Se conserva lo último.
     }
@@ -130,8 +136,8 @@ export function EstadoBancoProvider({ children }: { children: ReactNode }) {
   );
 
   const valor = useMemo(
-    () => ({ estado, chips, consultar, consultarSoloEstado }),
-    [estado, chips, consultar, consultarSoloEstado],
+    () => ({ estado, chips, verificacionActiva: activaMios, consultar, consultarSoloEstado }),
+    [estado, chips, activaMios, consultar, consultarSoloEstado],
   );
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;
 }

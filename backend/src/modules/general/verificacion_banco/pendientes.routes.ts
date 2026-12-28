@@ -24,6 +24,7 @@ import {
   vistasDePendientesDeUsuario,
 } from "./pendientes.service";
 import { calcularEstado, emparejarYAvisar, enSerie } from "./verificacion_banco.service";
+import { configBancolombia } from "./config";
 
 // Cobros pendientes de verificación: el cobro por banco se guarda sin registrar y se registra solo
 // cuando llega el pago de Bancolombia. Montado en /api/v1/caja/cobros-pendientes.
@@ -58,7 +59,11 @@ cobrosPendientesRouter.post(
 cobrosPendientesRouter.get(
   "/mios",
   asyncHandler(async (req: Request, res: Response) => {
-    ok(res, await vistasDePendientesDeUsuario(req.auth!.usuarioId));
+    // `activa`: con la verificación apagada los formularios registran normal (sin "listo para verificación").
+    ok(res, {
+      activa: Boolean(configBancolombia().desde),
+      pendientes: await vistasDePendientesDeUsuario(req.auth!.usuarioId),
+    });
   }),
 );
 

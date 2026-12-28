@@ -1369,6 +1369,7 @@ CREATE TABLE cobros_pendientes_banco (
   resuelto_en        DATETIME(6) NULL,
   motivo             TEXT NULL,
   alertado           TINYINT(1) NOT NULL DEFAULT 0,
+  extra              JSON NULL,
   INDEX idx_cobros_pendientes_estado (estado, creado_en),
   INDEX idx_cobros_pendientes_ref (referencia_id, estado),
   FOREIGN KEY (usuario_id) REFERENCES usuarios(id),

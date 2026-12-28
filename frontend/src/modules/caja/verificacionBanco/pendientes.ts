@@ -1,4 +1,4 @@
-import { apiFetch } from "../../../shared/api/client";
+import { ApiError, apiFetch } from "../../../shared/api/client";
 import type { MetodoPagoValor } from "../../../shared/components/SelectorMetodoPago";
 import type { EstadoVerificacion, PagoMismoMonto, PendienteVista, TipoPendiente } from "./tipos";
 
@@ -26,9 +26,11 @@ export const crearPendiente = (input: {
   payload: unknown;
   montoBanco: number;
   clave: string;
+  extra?: { cotizacionId?: string };
 }) => conRefresco(apiFetch<PendienteVista>(BASE, { method: "POST", body: input }));
 
-export const misPendientes = () => apiFetch<PendienteVista[]>(`${BASE}/mios`);
+/** `activa`: la verificación está encendida (si no, los cobros se registran normal). */
+export const misPendientes = () => apiFetch<{ activa: boolean; pendientes: PendienteVista[] }>(`${BASE}/mios`);
 
 export const elegirPagoPendiente = (id: number, pagoId: number) =>
   conRefresco(apiFetch<PendienteVista>(`${BASE}/${id}/elegir-pago`, { method: "POST", body: { pagoId } }));
@@ -51,4 +53,47 @@ export const cambiarPagoDeCobro = (movimientoId: number, pagoId: number) =>
 /** Clave de idempotencia de un formulario de cobro (se genera una vez y se reusa en los reintentos). */
 export function nuevaClavePendiente(): string {
   return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * Claves de idempotencia por cobro: una por `llave` (formulario, o cuenta/parte + acción en Migao) que se
+ * reusa en los reintentos del MISMO cobro y se renueva si el cobro cambió (monto/pago) o si el intento
+ * anterior ya no sirve (cancelado).
+ */
+export function crearClavero() {
+  const m = new Map<string, { clave: string; huella: string }>();
+  return {
+    obtener(llave: string, huella: string): string {
+      const e = m.get(llave);
+      if (e && e.huella === huella) return e.clave;
+      const clave = nuevaClavePendiente();
+      m.set(llave, { clave, huella });
+      return clave;
+    },
+    soltar(llave: string) {
+      m.delete(llave);
+    },
+  };
+}
+export type Clavero = ReturnType<typeof crearClavero>;
+
+/** `crearPendiente` con la clave del clavero; `huella` identifica el contenido del cobro (por defecto, todo el cuerpo). */
+export async function crearPendienteConClavero(
+  clavero: Clavero,
+  llave: string,
+  input: Omit<Parameters<typeof crearPendiente>[0], "clave">,
+  huella?: string,
+): Promise<PendienteVista> {
+  const clave = clavero.obtener(llave, huella ?? JSON.stringify([input.tipo, input.referenciaId, input.payload, input.montoBanco]));
+  try {
+    const r = await crearPendiente({ ...input, clave });
+    clavero.soltar(llave);
+    if (r.estado !== "esperando" && r.estado !== "registrando") {
+      throw new ApiError("CONFLICT", "Ese cobro ya no está esperando; vuelve a intentarlo");
+    }
+    return r;
+  } catch (err) {
+    if (err instanceof ApiError && /cancelado/i.test(err.message)) clavero.soltar(llave);
+    throw err;
+  }
 }

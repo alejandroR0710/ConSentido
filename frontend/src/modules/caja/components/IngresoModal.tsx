@@ -25,10 +25,11 @@ import { migaoApi, type CuentaParte, type OrdenItem, type RegistrarAbonoInput } 
 import { formatCantidad } from "../../migao/format";
 import {
   cancelarPendiente,
-  crearPendiente,
+  crearClavero,
+  crearPendienteConClavero,
   montoBancoDe,
-  nuevaClavePendiente,
 } from "../verificacionBanco/pendientes";
+import { useEstadoBanco } from "../verificacionBanco/EstadoBancoContext";
 import { cajaApi, type ItemIngresoInput, type RegistrarIngresoResultado } from "../api";
 import { SugerenciasProducto } from "./SugerenciasProducto";
 import { facturaCajaAReciboProps } from "../factura";
@@ -383,13 +384,25 @@ export function IngresoModal({
   // restaurarlo y volver a registrar.
   const yaRegistradoRef = useRef(false);
   // Clave de idempotencia del cobro pendiente: una por formulario, los reintentos la reusan.
-  const [clavePendiente] = useState(nuevaClavePendiente);
+  const [clavero] = useState(crearClavero);
   const pendienteViejoCanceladoRef = useRef(false);
+  // Un edit restaurado desde la barra sigue cancelando el pendiente viejo antes de enviar.
+  const cancelarId = cancelarPendienteId ?? snapshotRestaurado?.formulario.cancelarPendienteId;
   async function cancelarPendienteViejo() {
-    if (!cancelarPendienteId || pendienteViejoCanceladoRef.current) return;
-    await cancelarPendiente(cancelarPendienteId, "Editado antes de volver a enviarlo");
+    if (!cancelarId || pendienteViejoCanceladoRef.current) return;
+    await cancelarPendiente(cancelarId, "Editado antes de volver a enviarlo");
     pendienteViejoCanceladoRef.current = true;
   }
+  // Con vincular+cobrar, la parte ya vinculada se recuerda: un reintento no vuelve a vincular.
+  const parteVinculadaRef = useRef<string | null>(null);
+  useEffect(() => {
+    // Si el carrito o la mesa cambian después de un intento fallido, hay que volver a vincular.
+    parteVinculadaRef.current = null;
+  }, [lineas, descuentoPorcentaje, ordenIdElegida, parteIdElegida]);
+  const { verificacionActiva } = useEstadoBanco();
+  // "Pasar a factura": el pendiente lleva la cotización para marcarla facturada al registrarse.
+  const origenReal = snapshotRestaurado?.origen ?? origen;
+  const extraCotizacion = origenReal.tipo === "cotizacion" ? { cotizacionId: origenReal.cotizacionId } : undefined;
   /** Cobro por banco guardado como pendiente: el formulario se cierra sin quedar minimizado ni mostrar factura. */
   function cerrarTrasPendiente() {
     yaRegistradoRef.current = true;
@@ -414,6 +427,7 @@ export function IngresoModal({
       pago,
       montoRecibido,
       motivo,
+      cancelarPendienteId: pendienteViejoCanceladoRef.current ? undefined : cancelarId,
     };
     const etiqueta = origen.tipo === "cotizacion" ? `Cotización #${origen.numeroCotizacion}` : "Ingreso";
     minimizar(id, origen, etiqueta, montoNeto, formulario);
@@ -466,7 +480,9 @@ export function IngresoModal({
           observacionInventario: faltaStock(l) ? l.observacionInventario?.trim() : undefined,
         }));
         let parteIdFinal: string;
-        if (embebido && vincularMesaInicial) {
+        if (parteVinculadaRef.current) {
+          parteIdFinal = parteVinculadaRef.current;
+        } else if (embebido && vincularMesaInicial) {
           // Embebido en el cobro de una mesa en Migao: siempre reemplaza el
           // carrito de ESTA parte (ya elegida, no hay selector acá) — a
           // diferencia de conSentidoApi.vincularMesa (Puerta 2, pensada para
@@ -487,6 +503,7 @@ export function IngresoModal({
           });
           parteIdFinal = vinculo.parteId;
         }
+        parteVinculadaRef.current = parteIdFinal;
 
         if (pagarAhora) {
           // Un solo abono que liquida mesa + tienda juntas — misma mecánica
@@ -506,20 +523,20 @@ export function IngresoModal({
                 }
               : {
                   metodoPago: pago.metodoPago,
-                  monto: totalCombinadoMesa,
+                  // Sin la propina: el backend la suma aparte (propina.monto) y el abono no puede superar lo pendiente.
+                  monto: totalCombinadoMesa - propinaMesa,
                   propina: propinaInput,
                   montoRecibidoEfectivo,
                   ...referenciaBancoPayload(pago),
                 };
           await cancelarPendienteViejo();
           const montoBancoAbono = montoBancoDe(pago, totalCombinadoMesa);
-          if (montoBancoAbono > 0) {
-            await crearPendiente({
+          if (verificacionActiva && montoBancoAbono > 0) {
+            await crearPendienteConClavero(clavero, "unico", {
               tipo: "migao_abono",
               referenciaId: parteIdFinal,
               payload: cuerpoAbono,
               montoBanco: montoBancoAbono,
-              clave: clavePendiente,
             });
             cerrarTrasPendiente();
             return;
@@ -586,12 +603,12 @@ export function IngresoModal({
       };
       await cancelarPendienteViejo();
       const montoBancoIngreso = montoBancoDe(pago, montoNeto);
-      if (montoBancoIngreso > 0) {
-        await crearPendiente({
+      if (verificacionActiva && montoBancoIngreso > 0) {
+        await crearPendienteConClavero(clavero, "unico", {
           tipo: "caja_ingreso",
           payload: cuerpoIngreso,
           montoBanco: montoBancoIngreso,
-          clave: clavePendiente,
+          extra: extraCotizacion,
         });
         cerrarTrasPendiente();
         return;
@@ -831,7 +848,7 @@ export function IngresoModal({
           >
             {registrando
               ? "Cobrando..."
-              : montoBancoDe(pago, totalCombinadoMesa) > 0
+              : verificacionActiva && montoBancoDe(pago, totalCombinadoMesa) > 0
                 ? "Listo para verificación"
                 : `Cobrar ${formatMoney(totalCombinadoMesa)}`}
           </button>
@@ -1221,7 +1238,7 @@ export function IngresoModal({
               ? "Guardando..."
               : vincularAMesa
                 ? "Vincular a la mesa"
-                : montoBancoDe(pago, montoNeto) > 0
+                : verificacionActiva && montoBancoDe(pago, montoNeto) > 0
                   ? "Listo para verificación"
                   : "Registrar ingreso"}
           </button>

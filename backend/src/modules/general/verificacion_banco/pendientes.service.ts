@@ -11,7 +11,7 @@ import { registrarVentaSchema } from "../../con_sentido/con_sentido.schema";
 import { avisar, avisarVerificacionManual, hora, nombreCorto, pesos, ROLES_ADMIN, ROLES_TODOS } from "./avisos";
 import { configBancolombia } from "./config";
 import { agruparCobros, type FilaBanco, type PagoLibre } from "./emparejamiento";
-import { candidatosDePendiente, emparejarPendientes } from "./pendientes";
+import { candidatosDePendiente, emparejarPendientes, montoCoincide } from "./pendientes";
 import * as pRepo from "./pendientes.repository";
 import type { EstadoPendiente, PendienteFila, TipoPendiente } from "./pendientes.repository";
 import type { CrearPendienteInput } from "./pendientes.schema";
@@ -33,6 +33,8 @@ export interface PendienteVista {
   etiqueta: string;
   /** Cuerpo guardado: para "editar y reintentar" el frontend cancela y vuelve a crear con el formulario lleno. */
   payload: unknown;
+  /** Orden de Migao (la propia o la de la parte); null en Caja y Con Sentido. */
+  ordenId: string | null;
 }
 
 export type ResultadoEjecucion = "registrado" | "revisar" | "no_disponible" | "pago_no_libre" | "tiene_pago";
@@ -144,6 +146,7 @@ export async function crearPendienteService(
   // Doble clic / reintento de red: la misma clave devuelve el mismo pendiente.
   const previo = await pRepo.pendientePorClave(input.clave);
   if (previo) {
+    if (previo.estado === "cancelado") throw Errors.conflict("Ese cobro fue cancelado; vuelve a intentarlo");
     if (previo.usuarioId !== auth.usuarioId) throw Errors.conflict("Clave de cobro pendiente repetida");
     return (await armarVistas([previo], []))[0];
   }
@@ -185,6 +188,7 @@ export async function crearPendienteService(
         montoBanco: input.montoBanco,
         usuarioId: auth.usuarioId,
         rolIds: auth.rolIds,
+        extra: input.extra ?? null,
       },
       client,
     );
@@ -311,9 +315,10 @@ export async function ejecutarPendiente(
     // 2. Registrar con el mismo servicio del botón, como la cajera original.
     let desde: Date | null = null;
     let ids: number[] | null = null;
+    let resultado: unknown = null;
     try {
       desde = await repo.ahoraDb();
-      const resultado = await EJECUTORES[p.tipo].ejecutar(p);
+      resultado = await EJECUTORES[p.tipo].ejecutar(p);
       ids = EJECUTORES[p.tipo].idsBanco?.(resultado) ?? null;
     } catch (err) {
       // Algunos servicios hacen COMMIT y luego fallan leyendo la respuesta: si ya escribió filas de
@@ -332,6 +337,16 @@ export async function ejecutarPendiente(
         return "revisar";
       }
       console.error("[verificacion_banco] el registro falló después de escribir; se da por registrado", id, err);
+    }
+
+    // Un ingreso que venía de "Pasar a factura" deja la cotización marcada, como habría hecho el formulario.
+    const ventaId = (resultado as any)?.venta?.id;
+    if (p.tipo === "caja_ingreso" && p.extra?.cotizacionId && ventaId) {
+      try {
+        await migaoService.marcarCotizacionFacturada(p.extra.cotizacionId, String(ventaId));
+      } catch (err) {
+        console.error("[verificacion_banco] no se pudo marcar la cotización como facturada", id, err);
+      }
     }
 
     // 3. Amarrar el pago (o la verificación manual) a las filas de banco que creó el registro.
@@ -421,7 +436,7 @@ async function pagoLibrePara(
   p: PendienteFila,
 ): Promise<boolean> {
   const saldo = await repo.saldoDePagoBloqueado(client, pagoId);
-  if (!saldo || saldo.descartado || centavos(saldo.saldo) !== centavos(p.montoBanco)) return false;
+  if (!saldo || saldo.descartado || !montoCoincide(saldo.saldo, p.montoBanco)) return false;
   const otro = await pRepo.pendienteDePago(client, pagoId);
   return !otro || otro.id === p.id;
 }
@@ -468,6 +483,9 @@ async function armarVistas(
   const mesas = await pRepo.mesasDeReferencias(
     filas.filter((f) => TIPOS_MIGAO.includes(f.tipo) && f.referenciaId).map((f) => f.referenciaId!),
   );
+  const ordenes = await pRepo.ordenesDeReferencias(
+    filas.filter((f) => TIPOS_MIGAO.includes(f.tipo) && f.referenciaId).map((f) => f.referenciaId!),
+  );
   const pagos = new Map(
     (await repo.obtenerPagos(filas.map((f) => f.pagoId).filter((x): x is number => x != null))).map((p) => [p.id, p]),
   );
@@ -493,6 +511,7 @@ async function armarVistas(
       pago: pi ? { id: pi.id, pagador: pi.pagador, fechaPago: iso(pi.fechaPago) } : null,
       etiqueta: etiquetaDe(f, mesas),
       payload: f.payload,
+      ordenId: (f.referenciaId && ordenes.get(f.referenciaId)) || null,
     };
   });
 }

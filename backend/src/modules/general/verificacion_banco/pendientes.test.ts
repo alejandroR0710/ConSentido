@@ -22,3 +22,7 @@ test("un pendiente y dos pagos iguales el mismo minuto → ninguno, ambiguo", ()
 test("pago 31 min antes queda fuera de la ventana", () => {
   assert.deepEqual(candidatosDePendiente({ montoBanco: 30200, creadoEn: t("12:00") }, [pago(7, 30200, "11:29")]), []);
 });
+test("un monto con centavos casa con el pago en pesos enteros (25712.5 → 25713)", () => {
+  const c = candidatosDePendiente({ montoBanco: 25712.5, creadoEn: t("12:00") }, [pago(7, 25713, "11:59"), pago(8, 25712, "11:59")]);
+  assert.deepEqual(c.map((x) => x.id), [7]);
+});

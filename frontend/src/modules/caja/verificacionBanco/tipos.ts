@@ -59,6 +59,8 @@ export interface PendienteVista {
   pago: { id: number; pagador: string; fechaPago: string } | null;
   etiqueta: string;
   payload: unknown;
+  /** Orden de Migao (la propia o la de la parte); null en Caja y Con Sentido. */
+  ordenId: string | null;
 }
 
 export interface PagoMismoMonto {

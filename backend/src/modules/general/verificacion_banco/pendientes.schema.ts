@@ -16,6 +16,8 @@ export const crearPendienteSchema = z
     montoBanco: z.number().positive(),
     // Clave de idempotencia (uuid del formulario): un doble clic no crea dos pendientes.
     clave: z.string().trim().min(8).max(64),
+    // Datos auxiliares que se aplican al registrar (hoy: la cotización que se está facturando).
+    extra: z.object({ cotizacionId: z.string().trim().min(1).max(64).optional() }).optional(),
   })
   .refine((d) => !TIPOS_MIGAO.includes(d.tipo) || !!d.referenciaId, {
     message: "Falta la cuenta de Migao (referenciaId)",

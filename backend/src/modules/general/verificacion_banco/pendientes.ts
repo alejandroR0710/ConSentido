@@ -5,6 +5,13 @@ const ANTES_MIN = 30;
 const DESPUES_MIN = 10;
 const centavos = (n: number) => Math.round(n * 100);
 
+/** Monto del pendiente vs saldo del pago: iguales en centavos o, con centavos, igual a su redondeo a pesos. */
+export function montoCoincide(saldo: number, montoBanco: number): boolean {
+  const m = centavos(montoBanco);
+  const s = centavos(saldo);
+  return s === m || (m % 100 !== 0 && s === Math.round(montoBanco) * 100);
+}
+
 export interface PendienteBanco {
   montoBanco: number;
   creadoEn: Date;
@@ -15,11 +22,11 @@ export function candidatosDePendiente(p: PendienteBanco, pagos: PagoLibre[]): Pa
   const t = p.creadoEn.getTime();
   const desde = t - ANTES_MIN * MIN_MS;
   const hasta = t + DESPUES_MIN * MIN_MS;
-  const m = centavos(p.montoBanco);
   return pagos.filter((pago) => {
     const f = pago.fechaPago.getTime();
     const saldo = centavos(pago.saldo);
-    return saldo > 0 && saldo === m && f >= desde && f <= hasta;
+    // La transferencia llega en pesos enteros: un monto con centavos también casa con su redondeo.
+    return saldo > 0 && montoCoincide(pago.saldo, p.montoBanco) && f >= desde && f <= hasta;
   });
 }
 

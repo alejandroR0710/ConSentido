@@ -21,6 +21,7 @@ export interface PendienteFila {
   resueltoEn: Date | null;
   motivo: string | null;
   alertado: boolean;
+  extra: { cotizacionId?: string } | null;
   /** `registrando` reclamado hace más de 2 min (resuelto_en guarda la hora del reclamo): quedó a medias. */
   huerfano: boolean;
 }
@@ -33,6 +34,7 @@ export interface NuevoPendiente {
   montoBanco: number;
   usuarioId: string;
   rolIds: number[];
+  extra?: { cotizacionId?: string } | null;
 }
 
 type Ejecutor = Pick<PoolClient, "query"> | typeof pool;
@@ -73,6 +75,7 @@ function aFila(f: any): PendienteFila {
     resueltoEn: f.resuelto_en ?? null,
     motivo: f.motivo ?? null,
     alertado: f.alertado === true || Number(f.alertado) === 1,
+    extra: f.extra == null ? null : (leerJson(f.extra) as { cotizacionId?: string }),
     huerfano: Boolean(Number(f.huerfano ?? 0)),
   };
 }
@@ -82,10 +85,10 @@ export async function crearPendiente(p: NuevoPendiente, client?: Ejecutor): Prom
   const db = client ?? pool;
   await db.query(
     `INSERT INTO cobros_pendientes_banco
-       (clave_idempotencia, tipo, referencia_id, payload, monto_banco, usuario_id, rol_ids)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+       (clave_idempotencia, tipo, referencia_id, payload, monto_banco, usuario_id, rol_ids, extra)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON DUPLICATE KEY UPDATE clave_idempotencia = clave_idempotencia`,
-    [p.clave, p.tipo, p.referenciaId, JSON.stringify(p.payload), p.montoBanco, p.usuarioId, JSON.stringify(p.rolIds)],
+    [p.clave, p.tipo, p.referenciaId, JSON.stringify(p.payload), p.montoBanco, p.usuarioId, JSON.stringify(p.rolIds), p.extra ? JSON.stringify(p.extra) : null],
   );
   const r = await db.query(`SELECT ${COLS} FROM cobros_pendientes_banco WHERE clave_idempotencia = $1`, [p.clave]);
   return aFila(r.rows[0]);
@@ -274,4 +277,17 @@ export async function liberarPagosDeRegistrados(client: Ejecutor, pagoIds: numbe
     `UPDATE cobros_pendientes_banco SET pago_id = NULL WHERE estado = 'registrado' AND pago_id = ANY($1)`,
     [pagoIds],
   );
+}
+
+/** Orden de Migao de cada referencia (orden o parte de cuenta). */
+export async function ordenesDeReferencias(refs: string[]): Promise<Map<string, string>> {
+  const unicas = [...new Set(refs)];
+  if (unicas.length === 0) return new Map();
+  const r = await pool.query(
+    `SELECT o.id AS ref, o.id AS orden_id FROM ordenes o WHERE o.id = ANY($1)
+     UNION ALL
+     SELECT cp.id AS ref, v.orden_id FROM migao_cuenta_partes cp JOIN ventas v ON v.id = cp.venta_id WHERE cp.id = ANY($1)`,
+    [unicas],
+  );
+  return new Map(r.rows.map((f: any) => [String(f.ref), String(f.orden_id)]));
 }

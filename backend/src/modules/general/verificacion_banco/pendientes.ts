@@ -10,7 +10,7 @@ export interface PendienteBanco {
   creadoEn: Date;
 }
 
-/** Pagos libres con el mismo monto (en centavos) y fecha dentro de [creadoEn − 30 min, creadoEn + 10 min]. */
+/** Pagos libres (saldo > 0) con el mismo monto (en centavos) y fecha dentro de [creadoEn − 30 min, creadoEn + 10 min]. */
 export function candidatosDePendiente(p: PendienteBanco, pagos: PagoLibre[]): PagoLibre[] {
   const t = p.creadoEn.getTime();
   const desde = t - ANTES_MIN * MIN_MS;
@@ -18,7 +18,8 @@ export function candidatosDePendiente(p: PendienteBanco, pagos: PagoLibre[]): Pa
   const m = centavos(p.montoBanco);
   return pagos.filter((pago) => {
     const f = pago.fechaPago.getTime();
-    return centavos(pago.saldo) === m && f >= desde && f <= hasta;
+    const saldo = centavos(pago.saldo);
+    return saldo > 0 && saldo === m && f >= desde && f <= hasta;
   });
 }
 

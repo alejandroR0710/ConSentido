@@ -15,6 +15,10 @@ test("dos pendientes del mismo monto y un pago → ninguno, ambos ambiguos", () 
   const r = emparejarPendientes([{ id: 1, montoBanco: 30200, creadoEn: t("11:58") }, { id: 2, montoBanco: 30200, creadoEn: t("11:59") }], [pago(7, 30200, "11:57")]);
   assert.deepEqual(r.pares, []); assert.deepEqual(r.ambiguos.sort(), [1, 2]);
 });
+test("un pendiente y dos pagos iguales el mismo minuto → ninguno, ambiguo", () => {
+  const r = emparejarPendientes([{ id: 1, montoBanco: 30200, creadoEn: t("11:58") }], [pago(7, 30200, "11:57"), pago(8, 30200, "11:57")]);
+  assert.deepEqual(r.pares, []); assert.deepEqual(r.ambiguos, [1]);
+});
 test("pago 31 min antes queda fuera de la ventana", () => {
   assert.deepEqual(candidatosDePendiente({ montoBanco: 30200, creadoEn: t("12:00") }, [pago(7, 30200, "11:29")]), []);
 });

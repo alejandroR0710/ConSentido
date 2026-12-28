@@ -1,6 +1,6 @@
 import { pool } from "../../../shared/db/pool";
-import { enviarATodosDeRol, PayloadNotificacion } from "../notificaciones/notificaciones.service";
 import { configBancolombia } from "./config";
+import { avisar, avisarVerificacionManual, hora, nombreCorto, pesos, ROLES_ADMIN, ROLES_TODOS } from "./avisos";
 import {
   agruparCobros,
   candidatos,
@@ -12,8 +12,11 @@ import {
   SIN_CONEXION_MIN,
   TipoCobro,
 } from "./emparejamiento";
+import { PendienteVista, procesarPendientes, vistasDePendientes } from "./pendientes.service";
 import * as repo from "./verificacion_banco.repository";
 import type { EntradaGmail } from "./verificacion_banco.schema";
+
+export { avisarVerificacionManual };
 
 export interface CobroVista {
   clave: string;
@@ -33,42 +36,10 @@ export interface EstadoVerificacion {
   cobros: CobroVista[];
   pagosSinVincular: { id: number; pagador: string; monto: number; saldo: number; cuenta: string; fechaPago: string }[];
   noReconocidos: { gmailId: string; asunto: string; extracto: string; motivo: string; recibidoEn: string }[];
+  pendientes: PendienteVista[];
 }
 
 const DIA_MS = 24 * 60 * 60 * 1000;
-const ZONA = "America/Bogota";
-const ROLES_TODOS = ["Root", "Super Root", "Cajero"];
-const ROLES_ADMIN = ["Root", "Super Root"];
-
-const pesos = (n: number) => "$" + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-const hora = (d: Date) =>
-  new Intl.DateTimeFormat("es-CO", { timeZone: ZONA, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
-
-function nombreCorto(n: string): string {
-  const t = n.trim().split(/\s+/);
-  return t.length >= 3 ? `${t[0]} ${t[2]}` : n.trim();
-}
-
-async function avisar(roles: string[], payload: PayloadNotificacion): Promise<void> {
-  for (const rol of roles) {
-    try {
-      await enviarATodosDeRol(rol, payload);
-    } catch (err) {
-      console.error("[verificacion_banco] push falló", rol, err);
-    }
-  }
-}
-
-/** Aviso de verificación manual (lo usa la ruta de verificar a mano). */
-export async function avisarVerificacionManual(
-  clave: string,
-  usuario: string,
-  monto: number,
-  motivo: string,
-): Promise<void> {
-  if (!(await repo.marcarAlerta(`manual:${clave}`))) return;
-  await avisar(ROLES_ADMIN, { titulo: "✋ Cobro verificado a mano", cuerpo: `${usuario} verificó ${pesos(monto)}: ${motivo}` });
-}
 
 /** Ventanas: cobros desde max(config.desde, ahora-24h); pagos libres 3 días antes. */
 function ventanas(desdeConfig: Date, ahora: Date) {
@@ -83,22 +54,35 @@ export async function recibirDeGmail(body: EntradaGmail): Promise<{ guardados: n
   return { guardados };
 }
 
-// Una sola corrida a la vez (sin procesos de fondo: solo se dispara desde peticiones).
+// Una sola corrida a la vez (sin procesos de fondo: solo se dispara desde peticiones). Las acciones
+// sobre cobros pendientes que registran (elegir pago, aprobar, reintentar) van en la misma fila,
+// para que el emparejamiento no vincule el cobro recién registrado a otro pago mientras tanto.
 let enCurso: Promise<void> | null = null;
 let ultimoFin = 0;
 const RECIENTE_MS = 5000;
 
+function encolar<T>(fn: () => Promise<T>, esEmparejamiento: boolean): Promise<T> {
+  const previa = enCurso ?? Promise.resolve();
+  const p = previa.then(fn);
+  const fin: Promise<void> = p.then(
+    () => undefined,
+    () => undefined,
+  ).then(() => {
+    if (esEmparejamiento) ultimoFin = Date.now();
+    if (enCurso === fin) enCurso = null;
+  });
+  enCurso = fin;
+  return p;
+}
+
 /** Corre el emparejamiento siempre, encadenado detrás de la corrida en vuelo (si la hay). */
 export function emparejarYAvisar(): Promise<void> {
-  const previa = enCurso;
-  const p = (previa ? previa.catch(() => undefined) : Promise.resolve())
-    .then(() => emparejarYAvisarUnaVez())
-    .finally(() => {
-      ultimoFin = Date.now();
-      if (enCurso === p) enCurso = null;
-    });
-  enCurso = p;
-  return p;
+  return encolar(emparejarYAvisarUnaVez, true);
+}
+
+/** Corre `fn` en la misma fila que el emparejamiento (nunca a la vez que una corrida). No llamar desde dentro de una corrida. */
+export function enSerie<T>(fn: () => Promise<T>): Promise<T> {
+  return encolar(fn, false);
 }
 
 /** Desde el panel: espera la corrida en vuelo; si la última terminó hace < 5 s, no corre otra. */
@@ -118,6 +102,14 @@ async function emparejarYAvisarUnaVez(): Promise<void> {
   if (!desde) return;
   const ahora = new Date();
   const v = ventanas(desde, ahora);
+
+  // 0. Cobros pendientes de verificación: se registran al llegar su pago (antes del emparejamiento
+  //    normal, así el cobro recién registrado ya queda vinculado y no se toma como cobro libre).
+  try {
+    await procesarPendientes();
+  } catch (err) {
+    console.error("[verificacion_banco] cobros pendientes", err);
+  }
 
   // 1. Vínculos cuyo movimiento se borró. Si la fila se re-creó partida (cerrarTaller: misma
   //    referencia y hora), el vínculo pasa a la hermana sin avisar; si no, un aviso por cobro.
@@ -209,7 +201,14 @@ async function emparejarYAvisarUnaVez(): Promise<void> {
 export async function calcularEstado(): Promise<EstadoVerificacion> {
   const { desde } = configBancolombia();
   if (!desde) {
-    return { activa: false, conexion: { ultimoLatido: null, ok: false }, cobros: [], pagosSinVincular: [], noReconocidos: [] };
+    return {
+      activa: false,
+      conexion: { ultimoLatido: null, ok: false },
+      cobros: [],
+      pagosSinVincular: [],
+      noReconocidos: [],
+      pendientes: [],
+    };
   }
 
   await emparejarSiHaceFalta();
@@ -255,6 +254,7 @@ export async function calcularEstado(): Promise<EstadoVerificacion> {
 
   const montos = new Map((await repo.obtenerMontosPagos(libres.map((p) => p.id))).map((p) => [p.id, p.monto]));
   const noRec = await repo.listarNoReconocidos();
+  const pendientes = await vistasDePendientes(libres);
 
   return {
     activa: true,
@@ -272,5 +272,6 @@ export async function calcularEstado(): Promise<EstadoVerificacion> {
       fechaPago: iso(p.fechaPago),
     })),
     noReconocidos: noRec.map((n) => ({ ...n, recibidoEn: iso(n.recibidoEn) })),
+    pendientes,
   };
 }

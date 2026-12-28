@@ -165,3 +165,85 @@ export async function idsPagosApartados(client?: Ejecutor): Promise<number[]> {
   );
   return r.rows.map((f: any) => Number(f.pago_id));
 }
+
+export async function obtenerPendiente(id: number, client?: Ejecutor): Promise<PendienteFila | null> {
+  const db = client ?? pool;
+  const r = await db.query(`SELECT * FROM cobros_pendientes_banco WHERE id = $1`, [id]);
+  return r.rows[0] ? aFila(r.rows[0]) : null;
+}
+
+export async function pendientePorClave(clave: string, client?: Ejecutor): Promise<PendienteFila | null> {
+  const db = client ?? pool;
+  const r = await db.query(`SELECT * FROM cobros_pendientes_banco WHERE clave_idempotencia = $1`, [clave]);
+  return r.rows[0] ? aFila(r.rows[0]) : null;
+}
+
+/** Pendiente no cancelado que tiene apartado el pago (pago_id es único entre pendientes). */
+export async function pendienteDePago(client: Ejecutor, pagoId: number): Promise<PendienteFila | null> {
+  const r = await client.query(
+    `SELECT * FROM cobros_pendientes_banco WHERE pago_id = $1 AND estado <> 'cancelado' LIMIT 1`,
+    [pagoId],
+  );
+  return r.rows[0] ? aFila(r.rows[0]) : null;
+}
+
+/** Orden de Migao a la que pertenece una parte de cuenta dividida (null si no existe). */
+export async function ordenDeParte(parteId: string, client?: Ejecutor): Promise<string | null> {
+  const db = client ?? pool;
+  const r = await db.query(
+    `SELECT v.orden_id FROM migao_cuenta_partes cp JOIN ventas v ON v.id = cp.venta_id WHERE cp.id = $1`,
+    [parteId],
+  );
+  return r.rows[0]?.orden_id ?? null;
+}
+
+/** Bloquea la fila de la orden (serializa crear pendientes sobre la misma cuenta). false si no existe. */
+export async function bloquearOrden(client: PoolClient, ordenId: string): Promise<boolean> {
+  const r = await client.query(`SELECT id FROM ordenes WHERE id = $1 FOR UPDATE`, [ordenId]);
+  return r.rows.length > 0;
+}
+
+/** Pendiente más reciente en los estados dados cuya referencia es la orden o una de sus partes. */
+export async function pendienteActivoDeOrden(
+  ordenId: string,
+  estados: EstadoPendiente[],
+  client?: Ejecutor,
+): Promise<PendienteFila | null> {
+  if (estados.length === 0) return null;
+  const db = client ?? pool;
+  const r = await db.query(
+    `SELECT * FROM cobros_pendientes_banco
+      WHERE estado = ANY($2)
+        AND (referencia_id = $1
+             OR referencia_id IN (SELECT cp.id FROM migao_cuenta_partes cp
+                                    JOIN ventas v ON v.id = cp.venta_id
+                                   WHERE v.orden_id = $1))
+      ORDER BY creado_en DESC, id DESC LIMIT 1`,
+    [ordenId, estados],
+  );
+  return r.rows[0] ? aFila(r.rows[0]) : null;
+}
+
+/** Número de mesa (o nombre de la cuenta) por referencia de Migao: orden o parte de cuenta. */
+export async function mesasDeReferencias(refs: string[]): Promise<Map<string, string>> {
+  const unicas = [...new Set(refs)];
+  if (unicas.length === 0) return new Map();
+  const r = await pool.query(
+    `SELECT o.id AS ref, m.numero, o.nombre
+       FROM ordenes o LEFT JOIN mesas m ON m.id = o.mesa_id
+      WHERE o.id = ANY($1)
+     UNION ALL
+     SELECT cp.id AS ref, m.numero, o.nombre
+       FROM migao_cuenta_partes cp
+       JOIN ventas v ON v.id = cp.venta_id
+       JOIN ordenes o ON o.id = v.orden_id
+       LEFT JOIN mesas m ON m.id = o.mesa_id
+      WHERE cp.id = ANY($1)`,
+    [unicas],
+  );
+  const res = new Map<string, string>();
+  for (const f of r.rows) {
+    res.set(f.ref, f.numero != null ? `Mesa ${f.numero}` : f.nombre ? String(f.nombre) : "Cuenta Migao");
+  }
+  return res;
+}

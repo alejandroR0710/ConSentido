@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { useCuentasMinimizadas } from "../../../shared/cuentasMinimizadas/CuentasMinimizadasContext";
 import { useIngresosMinimizados } from "../../../shared/ingresosMinimizados/IngresosMinimizadosContext";
 import { useEstadoBanco } from "./EstadoBancoContext";
 import { formatoHora, formatoMonto } from "./formato";
+import { ladrar } from "./ladrido";
 import type { CobroVista } from "./tipos";
 
 const CLAVE_CERRADOS = "verificacion-banco:cerrados";
@@ -84,6 +85,8 @@ export function PanelVerificacionBanco() {
   const [cerrados, setCerrados] = useState<string[]>(() => leerLista(CLAVE_CERRADOS));
   const [fijados, setFijados] = useState<string[]>(() => leerLista(CLAVE_FIJADOS));
   const [ahora, setAhora] = useState(() => Date.now());
+  // Al abrir la página no ladra por los pagos que ya estaban; solo por los que se verifican después.
+  const montadoEn = useRef(Date.now());
 
   // Reloj para la vigencia de los avisos.
   useEffect(() => {
@@ -119,6 +122,7 @@ export function PanelVerificacionBanco() {
     .join("|");
   useEffect(() => {
     if (!nuevosOk) return;
+    if (Date.now() - montadoEn.current > 5_000) ladrar(); // 🐶 guau guau
     setFijados((prev) => {
       const lista = [...prev, ...nuevosOk.split("|").filter((k) => !prev.includes(k))];
       guardarLista(CLAVE_FIJADOS, lista);

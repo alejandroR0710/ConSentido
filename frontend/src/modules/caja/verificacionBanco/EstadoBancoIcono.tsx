@@ -11,6 +11,7 @@ import { VincularPagoModal } from "./VincularPagoModal";
 const ICONOS: Record<EstadoCobro, { icono: string; titulo: string }> = {
   confirmado: { icono: "✅", titulo: "Pago confirmado en Bancolombia" },
   verificado_manual: { icono: "✋", titulo: "Verificado a mano" },
+  wompi: { icono: "💳", titulo: "Pagado por Wompi (el dinero queda en Wompi, no llega a Bancolombia)" },
   esperando: { icono: "⏳", titulo: "Esperando el pago de Bancolombia" },
   ambiguo: { icono: "🔀", titulo: "Hay varios pagos posibles: elige cuál corresponde" },
   sin_pago: { icono: "⚠️", titulo: "No ha llegado el pago de Bancolombia" },
@@ -43,7 +44,8 @@ export function EstadoBancoIcono({ cobro, estado }: Props) {
   const pagosOrdenados = [...estado.pagosSinVincular].sort(
     (a, b) => Number(idsOpciones.has(b.id)) - Number(idsOpciones.has(a.id)),
   );
-  const tienePago = cobro.estado === "confirmado" || cobro.estado === "verificado_manual" ? true : !!cobro.pago;
+  const tienePago =
+    cobro.estado === "confirmado" || cobro.estado === "verificado_manual" || cobro.estado === "wompi" ? true : !!cobro.pago;
 
   function cerrarTodo() {
     setMenu(false);
@@ -143,7 +145,7 @@ export function EstadoBancoIcono({ cobro, estado }: Props) {
                   Cambiar pago
                 </button>
               )}
-              {cobro.estado !== "verificado_manual" && cobro.estado !== "confirmado" && (
+              {cobro.estado !== "verificado_manual" && cobro.estado !== "confirmado" && cobro.estado !== "wompi" && (
                 <button className={clasesOpcion} onClick={() => setPidiendoMotivo(true)}>
                   Verificar a mano
                 </button>

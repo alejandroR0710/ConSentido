@@ -63,6 +63,7 @@ function textoCobro(c: CobroVista): { texto: string; clase: string } {
       return { texto: `⏳ Verificando transferencia de ${formatoMonto(c.monto)}…`, clase: "bg-amber-100 text-amber-900" };
     case "confirmado":
     case "verificado_manual":
+    case "wompi":
       return {
         texto: `✅ Llegó · ${c.pago?.pagador ?? "Pago verificado"}`,
         clase: "bg-green-100 text-green-900",

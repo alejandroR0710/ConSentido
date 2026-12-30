@@ -29,6 +29,8 @@ export interface CobroVista {
   usuarioId: string | null;
   pago: { id: number; pagador: string; fechaPago: string; monto: number } | null;
   opciones: { id: number; pagador: string; fechaPago: string }[];
+  /** Venta del e-commerce pagada con Wompi: id de la transacción ('' si no vino); null si no. */
+  wompi: string | null;
   /** Para los avisos: áreas del cobro, mesa (Migao), nota del cajero y quién lo registró. */
   detalle: { areas: string[]; mesa: string | null; motivo: string | null; usuario: string | null };
 }
@@ -257,7 +259,7 @@ export async function calcularEstado(): Promise<EstadoVerificacion> {
   for (const c of cobros) {
     const opciones = c.pagoId == null && !c.manual ? candidatos(c, libres, excluidos) : [];
     const estado = estadoDe(c, opciones.length, ahora, latido);
-    const confirmado = estado === "confirmado" || estado === "verificado_manual";
+    const confirmado = estado === "confirmado" || estado === "verificado_manual" || estado === "wompi";
     const pi = c.pagoId != null ? info.get(c.pagoId) : undefined;
     const vista: CobroVista = {
       clave: c.clave,
@@ -274,6 +276,7 @@ export async function calcularEstado(): Promise<EstadoVerificacion> {
         fechaPago: iso(o.fechaPago),
       })),
       detalle: detalleDe(c.filas.map((f) => detalles.get(f.id))),
+      wompi: c.wompi,
     };
     // Historial: todos los vinculados de las últimas 24 h (los cobros confirmados solo del turno abierto).
     if (confirmado) vinculados.push(vista);

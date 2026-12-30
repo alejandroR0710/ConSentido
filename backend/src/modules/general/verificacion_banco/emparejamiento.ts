@@ -1,5 +1,12 @@
 export type TipoCobro = "mostrador" | "distancia";
-export type EstadoCobro = "confirmado" | "verificado_manual" | "esperando" | "ambiguo" | "sin_pago" | "sin_conexion";
+export type EstadoCobro =
+  | "confirmado"
+  | "verificado_manual"
+  | "wompi"
+  | "esperando"
+  | "ambiguo"
+  | "sin_pago"
+  | "sin_conexion";
 
 export interface FilaBanco {
   id: number;
@@ -11,6 +18,8 @@ export interface FilaBanco {
   usuarioId: string | null;
   pagoId: number | null;
   manual: boolean;
+  /** Venta del e-commerce pagada con Wompi: id de la transacción ('' si no vino); null si no. */
+  wompi?: string | null;
 }
 
 export interface Cobro {
@@ -22,6 +31,7 @@ export interface Cobro {
   usuarioId: string | null;
   pagoId: number | null;
   manual: boolean;
+  wompi: string | null;
 }
 
 export interface PagoLibre {
@@ -41,7 +51,8 @@ const MIN_MS = 60000;
 const centavos = (n: number) => Math.round(n * 100);
 
 /** Entidades cuyo cobro se hace a distancia (abono de pedido, cobro de vale, abono/saldo de taller). */
-const ENTIDADES_DISTANCIA = new Set(["pedido_abonos", "vales_cobro", "reserva_taller"]);
+// Las ventas del e-commerce también: el cliente pagó en línea, a veces horas antes de que entren a Caja.
+const ENTIDADES_DISTANCIA = new Set(["pedido_abonos", "vales_cobro", "reserva_taller", "ecommerce_ventas"]);
 
 /**
  * La entidad manda: un abono de pedido se reparte por área (slug migao, con_sentido…) y un
@@ -71,6 +82,7 @@ export function agruparCobros(filas: FilaBanco[]): Cobro[] {
     usuarioId: fs[0].usuarioId,
     pagoId: fs.find((f) => f.pagoId != null)?.pagoId ?? null,
     manual: fs.some((f) => f.manual),
+    wompi: fs.find((f) => f.wompi != null)?.wompi ?? null,
   }));
 }
 
@@ -115,6 +127,7 @@ export function emparejarAutomatico(
 }
 
 export function estadoDe(cobro: Cobro, opciones: number, ahora: Date, ultimoLatido: Date | null): EstadoCobro {
+  if (cobro.wompi != null) return "wompi";
   if (cobro.manual) return "verificado_manual";
   if (cobro.pagoId != null) return "confirmado";
   if (opciones >= 1) return "ambiguo";

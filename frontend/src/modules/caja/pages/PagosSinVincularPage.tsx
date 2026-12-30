@@ -318,7 +318,12 @@ export function PagosSinVincularPage() {
                       {vinculados.map((c) => (
                         <tr key={c.clave} className="border-t border-brand-vanilla-dark dark:border-brand-green-700">
                           <td className="p-2">
-                            {c.pago?.pagador ?? <span className="italic opacity-60">Verificado a mano</span>}
+                            {c.pago?.pagador ??
+                              (c.estado === "wompi" ? (
+                                <span className="italic opacity-60">💳 Wompi (e-commerce)</span>
+                              ) : (
+                                <span className="italic opacity-60">Verificado a mano</span>
+                              ))}
                           </td>
                           <td className="p-2">{c.pago ? formatoMonto(c.pago.monto) : "—"}</td>
                           <td className="p-2">{c.pago ? formatoFechaHora(c.pago.fechaPago) : "—"}</td>

@@ -37,11 +37,22 @@ export async function obtenerUltimoLatido(): Promise<Date | null> {
   return r.rows[0]?.ultimo_latido ?? null;
 }
 
+/**
+ * Venta del e-commerce pagada con Wompi: id de la transacción ('' si no vino); NULL si no es de Wompi
+ * (venta del POS o transferencia directa del e-commerce, que sí llega a Bancolombia).
+ */
+const COL_WOMPI = `(SELECT IF(JSON_TYPE(JSON_EXTRACT(ev.payload, '$.wompiTransactionId')) = 'STRING',
+                               JSON_UNQUOTE(JSON_EXTRACT(ev.payload, '$.wompiTransactionId')), '')
+                      FROM ecommerce_ventas_pendientes ev
+                     WHERE mc.referencia_entidad = 'ecommerce_ventas' AND ev.venta_id = mc.referencia_id
+                       AND JSON_UNQUOTE(JSON_EXTRACT(ev.payload, '$.paymentMethod')) = 'WOMPI'
+                     LIMIT 1) AS wompi`;
+
 export async function listarFilasBanco(desde: Date): Promise<FilaBanco[]> {
   const r = await pool.query(
     `SELECT mc.id, mc.monto, mc.created_at, m.slug AS modulo_slug,
             mc.referencia_entidad, mc.referencia_id, mc.usuario_id,
-            v.pago_id, (vm.movimiento_caja_id IS NOT NULL) AS manual
+            v.pago_id, (vm.movimiento_caja_id IS NOT NULL) AS manual, ${COL_WOMPI}
        FROM movimientos_caja mc
        LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
        LEFT JOIN pagos_bancolombia_vinculos v ON v.movimiento_caja_id = mc.id
@@ -59,7 +70,10 @@ export async function listarFilasBanco(desde: Date): Promise<FilaBanco[]> {
     refId: f.referencia_id ?? null,
     usuarioId: f.usuario_id ?? null,
     pagoId: f.pago_id != null ? Number(f.pago_id) : null,
-    manual: Boolean(Number(f.manual)),
+    // Pagada con Wompi en el e-commerce: el dinero queda en Wompi (no llega correo de Bancolombia), así
+    // que cuenta como verificada y no se busca su pago.
+    manual: Boolean(Number(f.manual)) || f.wompi != null,
+    wompi: f.wompi ?? null,
   }));
 }
 
@@ -345,7 +359,7 @@ export async function filasDeCobros(client: PoolClient, movimientoIds: number[])
   const r = await client.query(
     `SELECT mc.id, mc.monto, mc.created_at, m.slug AS modulo_slug,
             mc.referencia_entidad, mc.referencia_id, mc.usuario_id,
-            v.pago_id, (vm.movimiento_caja_id IS NOT NULL) AS manual
+            v.pago_id, (vm.movimiento_caja_id IS NOT NULL) AS manual, ${COL_WOMPI}
        FROM movimientos_caja mc
        LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
        LEFT JOIN pagos_bancolombia_vinculos v ON v.movimiento_caja_id = mc.id
@@ -363,7 +377,10 @@ export async function filasDeCobros(client: PoolClient, movimientoIds: number[])
     refId: f.referencia_id ?? null,
     usuarioId: f.usuario_id ?? null,
     pagoId: f.pago_id != null ? Number(f.pago_id) : null,
-    manual: Boolean(Number(f.manual)),
+    // Pagada con Wompi en el e-commerce: el dinero queda en Wompi (no llega correo de Bancolombia), así
+    // que cuenta como verificada y no se busca su pago.
+    manual: Boolean(Number(f.manual)) || f.wompi != null,
+    wompi: f.wompi ?? null,
   }));
 }
 
@@ -402,7 +419,7 @@ export async function movimientosBancoDeUsuarioDesde(usuarioId: string, desde: D
   const r = await pool.query(
     `SELECT mc.id, mc.monto, mc.created_at, m.slug AS modulo_slug,
             mc.referencia_entidad, mc.referencia_id, mc.usuario_id,
-            v.pago_id, (vm.movimiento_caja_id IS NOT NULL) AS manual
+            v.pago_id, (vm.movimiento_caja_id IS NOT NULL) AS manual, ${COL_WOMPI}
        FROM movimientos_caja mc
        LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
        LEFT JOIN pagos_bancolombia_vinculos v ON v.movimiento_caja_id = mc.id
@@ -421,7 +438,10 @@ export async function movimientosBancoDeUsuarioDesde(usuarioId: string, desde: D
     refId: f.referencia_id ?? null,
     usuarioId: f.usuario_id ?? null,
     pagoId: f.pago_id != null ? Number(f.pago_id) : null,
-    manual: Boolean(Number(f.manual)),
+    // Pagada con Wompi en el e-commerce: el dinero queda en Wompi (no llega correo de Bancolombia), así
+    // que cuenta como verificada y no se busca su pago.
+    manual: Boolean(Number(f.manual)) || f.wompi != null,
+    wompi: f.wompi ?? null,
   }));
 }
 

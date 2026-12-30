@@ -2,6 +2,7 @@ export type TipoCobro = "mostrador" | "distancia";
 export type EstadoCobro =
   | "confirmado"
   | "verificado_manual"
+  | "wompi"
   | "esperando"
   | "ambiguo"
   | "sin_pago"
@@ -17,6 +18,8 @@ export interface CobroVista {
   usuarioId: string | null;
   pago: { id: number; pagador: string; fechaPago: string; monto: number } | null;
   opciones: { id: number; pagador: string; fechaPago: string }[];
+  /** Venta del e-commerce pagada con Wompi: id de la transacción ('' si no vino); null si no. */
+  wompi: string | null;
   /** Áreas del cobro, mesa (Migao), nota del cajero y quién lo registró. */
   detalle: { areas: string[]; mesa: string | null; motivo: string | null; usuario: string | null };
 }

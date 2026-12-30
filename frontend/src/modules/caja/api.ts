@@ -116,6 +116,8 @@ export interface MovimientoCaja {
   banco_fecha_pago?: string | null;
   banco_cuenta?: string | null;
   banco_verificado_manual?: number | boolean | null;
+  // Venta del e-commerce pagada con Wompi: id de la transacción ('' si no vino); null si no.
+  banco_wompi?: string | null;
 }
 
 export interface IngresoPorArea {

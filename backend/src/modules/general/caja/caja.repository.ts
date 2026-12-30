@@ -640,7 +640,13 @@ const JOIN_PAGO_BANCO_POR_MOVIMIENTO = `
        LEFT JOIN verificacion_banco_manual vbm ON vbm.movimiento_caja_id = mc.id
 `;
 const COLS_PAGO_BANCO = `pb.pagador AS banco_pagador, pb.monto AS banco_pago_monto, pb.fecha_pago AS banco_fecha_pago,
-            pb.cuenta_ultimos4 AS banco_cuenta, (vbm.movimiento_caja_id IS NOT NULL) AS banco_verificado_manual`;
+            pb.cuenta_ultimos4 AS banco_cuenta, (vbm.movimiento_caja_id IS NOT NULL) AS banco_verificado_manual,
+            (SELECT IF(JSON_TYPE(JSON_EXTRACT(ev.payload, '$.wompiTransactionId')) = 'STRING',
+                       JSON_UNQUOTE(JSON_EXTRACT(ev.payload, '$.wompiTransactionId')), '')
+               FROM ecommerce_ventas_pendientes ev
+              WHERE mc.referencia_entidad = 'ecommerce_ventas' AND ev.venta_id = mc.referencia_id
+                AND JSON_UNQUOTE(JSON_EXTRACT(ev.payload, '$.paymentMethod')) = 'WOMPI'
+              LIMIT 1) AS banco_wompi`;
 
 export async function listMovimientosPorTurno(turnoId: string) {
   const result = await pool.query(

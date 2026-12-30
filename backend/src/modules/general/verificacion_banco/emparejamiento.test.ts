@@ -12,7 +12,7 @@ function fila(p: Partial<FilaBanco> & { id: number }): FilaBanco {
   return { monto: 1000, createdAt: T, moduloSlug: "migao", refEntidad: null, refId: null, usuarioId: null, pagoId: null, manual: false, ...p };
 }
 function cobro(p: Partial<Cobro> & { clave: string }): Cobro {
-  return { filas: [], monto: 1000, createdAt: T, tipo: "mostrador", usuarioId: null, pagoId: null, manual: false, ...p };
+  return { filas: [], monto: 1000, createdAt: T, tipo: "mostrador", usuarioId: null, pagoId: null, manual: false, wompi: null, ...p };
 }
 
 test("tipoDeModulo", () => {
@@ -87,4 +87,20 @@ test("pagoId heredado en repartos", () => {
 
 test("estadoDe vencido con una opción sin vincular es ambiguo, no sin_pago", () => {
   assert.equal(estadoDe(cobro({ clave: "a" }), 1, min(16), min(15)), "ambiguo");
+});
+
+test("e-commerce: Wompi queda verificado (no se busca en Bancolombia); transferencia directa es a distancia", () => {
+  const filas = [
+    fila({ id: 1, moduloSlug: "con_sentido", refEntidad: "ecommerce_ventas", refId: "v1", manual: true, wompi: "123-abc" }),
+    fila({ id: 2, moduloSlug: "con_sentido", refEntidad: "ecommerce_ventas", refId: "v2", createdAt: min(1) }),
+  ];
+  const [wompi, directa] = agruparCobros(filas);
+  assert.equal(wompi.wompi, "123-abc");
+  assert.equal(wompi.tipo, "distancia");
+  assert.equal(estadoDe(wompi, 0, min(600), min(599)), "wompi");
+  assert.equal(directa.wompi, null);
+  assert.equal(directa.tipo, "distancia");
+  // Un pago de Bancolombia del mismo monto va a la directa, nunca a la de Wompi.
+  const pagos: PagoLibre[] = [{ id: 9, saldo: 1000, fechaPago: T }];
+  assert.deepEqual(emparejarAutomatico([wompi, directa], pagos), [{ cobroClave: directa.clave, pagoId: 9 }]);
 });

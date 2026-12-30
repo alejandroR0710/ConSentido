@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Modal } from "../../../shared/components/Modal";
 import { formatMoney } from "../../../shared/format/money";
+import { buscarProductos } from "../../../shared/format/buscarProducto";
 import type { GrupoOpciones, Producto } from "../api";
 
 interface SelectorProductoModalProps {
@@ -56,7 +57,13 @@ export function SelectorProductoModal({ productos, onCerrar, onSeleccionar, agre
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputBusquedaRef = useRef<HTMLInputElement | null>(null);
 
-  const filtrados = productos.filter((p) => p.nombre.toLowerCase().includes(busqueda.trim().toLowerCase()));
+  // Por nombre o por categoría; sin reordenar, la lista va agrupada por categoría.
+  const filtrados = buscarProductos(
+    productos,
+    busqueda,
+    (p) => ({ nombre: [p.nombre], categorias: [p.categoria_nombre] }),
+    false,
+  );
 
   function abrirCantidad(p: Producto) {
     setEligiendo((actual) =>

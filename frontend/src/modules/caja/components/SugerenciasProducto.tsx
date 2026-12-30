@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { formatMoney } from "../../../shared/format/money";
 import type { ProductoConSentido } from "../../con_sentido/api";
 import { textoMayorista } from "../../con_sentido/mayorista";
+import { buscarProductos, separarCategorias } from "../../../shared/format/buscarProducto";
 
 interface SugerenciasProductoProps {
   productos: ProductoConSentido[];
@@ -47,7 +48,11 @@ export function SugerenciasProducto({ productos, texto, onSeleccionar }: Sugeren
   const coincidencias =
     termino.length === 0
       ? []
-      : productos.filter((p) => p.nombre.toLowerCase().includes(termino) || p.sku?.toLowerCase().includes(termino));
+      : // Por nombre/SKU o por categoría (los de la categoría van después).
+        buscarProductos(productos, termino, (p) => ({
+          nombre: [p.nombre, p.sku],
+          categorias: [p.categoria, ...separarCategorias(p.categorias)],
+        }));
   const hayLista = coincidencias.length > 0;
 
   useLayoutEffect(() => {
@@ -127,6 +132,7 @@ export function SugerenciasProducto({ productos, texto, onSeleccionar }: Sugeren
                     {p.nombre}
                   </span>
                   <span className="block text-xs text-brand-ink/50 dark:text-brand-vanilla/50">
+                    {p.categoria ? `${p.categoria} · ` : ""}
                     {p.sku ? `SKU ${p.sku}` : "Sin SKU"} · Stock {p.stock}
                   </span>
                 </span>

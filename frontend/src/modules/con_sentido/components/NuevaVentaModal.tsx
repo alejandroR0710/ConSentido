@@ -10,6 +10,7 @@ import {
 import { formatMoney } from "../../../shared/format/money";
 import { preciosConMayorista, textoMayorista } from "../mayorista";
 import { useEstadoBanco } from "../../caja/verificacionBanco/EstadoBancoContext";
+import { buscarProductos, separarCategorias } from "../../../shared/format/buscarProducto";
 import {
   cancelarPendiente,
   crearClavero,
@@ -27,6 +28,8 @@ interface Producto {
   imagen?: string;
   imagen_url?: string | null;
   categoria?: string;
+  // Todas sus categorías separadas por ", " (para buscar por categoría).
+  categorias?: string | null;
   sku?: string | null;
   stock?: number;
   ecommerce_publicado?: boolean | null;
@@ -37,11 +40,6 @@ interface Producto {
   // Área económica por defecto del producto (Task 3) — precarga el selector
   // de área de la línea al agregarlo al carrito (ver agregarProducto).
   areaDefecto?: "insumos" | "talleres" | "con_sentido";
-}
-
-// Normaliza para buscar sin importar mayúsculas ni tildes ("fragancia" encuentra "Fragáncia").
-function normalizar(texto: string): string {
-  return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
 
 interface ItemCarrito {
@@ -110,11 +108,11 @@ export function NuevaVentaModal({
   const [registrando, setRegistrando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Por nombre o por SKU.
-  const termino = normalizar(busqueda.trim());
-  const productosFiltrados = productos.filter(
-    (p) => normalizar(p.nombre).includes(termino) || (p.sku ? normalizar(p.sku).includes(termino) : false),
-  );
+  // Por nombre/SKU o por categoría (los de la categoría van después).
+  const productosFiltrados = buscarProductos(productos, busqueda, (p) => ({
+    nombre: [p.nombre, p.sku],
+    categorias: [p.categoria, ...separarCategorias(p.categorias)],
+  }));
 
   // Cuánto se está llevando de cada producto en todo el carrito (puede estar en varias líneas).
   const cantidadEnCarrito = (productoId: string) =>

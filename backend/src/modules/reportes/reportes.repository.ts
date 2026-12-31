@@ -234,7 +234,20 @@ export async function getVentasDetalle(
   const result = await pool.query(
     `SELECT cv.id, cv.created_at, DATE_FORMAT(cv.created_at, '%Y-%m-%d') AS fecha,
             cvi.producto, cvi.cantidad, cvi.precio_unitario, cvi.subtotal,
-            cv.metodo_pago, m.slug AS area, f.numero AS consecutivo,
+            cv.metodo_pago, m.slug AS area,
+            -- Una venta del e-commerce (cv.origen = 'ecommerce') nunca genera
+            -- su propia factura interna al llegar (ver
+            -- integracion_ecommerce/ventas_ecommerce.ts::aplicarVenta —
+            -- a diferencia de con_sentido.service.ts::registrarVenta y
+            -- migao.service.ts::cerrarOrden, esa no llama a getOrCrearFactura):
+            -- el número F-000123 solo se asigna "al vuelo" si alguien pide ver
+            -- esa factura puntual, así que casi nunca existe. Para no dejar el
+            -- consecutivo en blanco en una venta real y ya cobrada, se usa acá
+            -- el número que la propia tienda en línea ya le puso
+            -- (cv.ecommerce_numero, guardado desde que la venta llegó — mismo
+            -- dato que ya se muestra como "E-commerce · <numero>" en
+            -- VentasPage.tsx) en vez de inventar uno nuevo o dejarlo vacío.
+            COALESCE(f.numero, cv.ecommerce_numero) AS consecutivo,
             cv.monto, cv.monto_efectivo, cv.monto_banco, cv.descuento
        FROM con_sentido_venta_items cvi
        JOIN con_sentido_ventas cv ON cv.id = cvi.venta_id

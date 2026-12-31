@@ -45,8 +45,9 @@ export interface VentasFilaSinDetalle {
   subtotal: number;
   metodo_pago: "efectivo" | "banco";
   area: string | null;
-  consecutivo: null;
+  consecutivo: string | null;
   reservaTallerId: string | null;
+  ventaCajaId: string | null;
 }
 
 export type VentasFila = VentasFilaDetalle | VentasFilaSinDetalle;

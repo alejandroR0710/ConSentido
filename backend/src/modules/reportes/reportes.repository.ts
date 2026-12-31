@@ -394,9 +394,20 @@ export async function getIngresosSinDetalle(
             -- arma el botón "Ver factura" con reserva_id = referencia_id
             -- (talleres.repository.ts::getOrCrearFactura la genera recién
             -- al pedirla, no hace falta JOIN contra facturas acá).
-            mc.referencia_entidad, mc.referencia_id
+            mc.referencia_entidad, mc.referencia_id,
+            -- Un ingreso manual de Caja General ("Registrar ingreso", ver
+            -- caja.service.ts::registrarIngresoManual) SÍ genera su propia
+            -- factura al cobrar (facturas.venta_id, no con_sentido_venta_id
+            -- — es una venta de la tabla genérica ventas, con ítems en
+            -- caja_ingreso_items, no en con_sentido_venta_items, por eso el
+            -- Paso 1 de este reporte nunca la ve). Sin este JOIN, esa
+            -- factura ya existente quedaba invisible acá y la fila salía
+            -- siempre sin consecutivo aunque reimprimirla desde el
+            -- Historial de Caja sí mostrara su número.
+            f.numero AS consecutivo_caja_venta
        FROM movimientos_caja mc
        LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
+       LEFT JOIN facturas f ON f.venta_id = mc.referencia_id AND mc.referencia_entidad = 'caja_ventas'
       WHERE mc.tipo = 'ingreso'
         AND mc.modulo_origen_id IN ${MODULOS_ALCANCE_SUBQUERY}
         AND DATE_FORMAT(mc.created_at, '%Y-%m-%d') BETWEEN $1 AND $2

@@ -106,11 +106,17 @@ export interface VentasFilaSinDetalle {
   subtotal: number;
   metodo_pago: "efectivo" | "banco";
   area: string | null;
-  consecutivo: null;
+  /** `facturas.numero` cuando este ingreso es una venta manual de Caja
+   *  General (ver `ventaCajaId`) — esa sí tiene factura propia. `null` para
+   *  cualquier otro ingreso sin detalle que de verdad no tiene ninguna. */
+  consecutivo: string | null;
   /** Reserva de Talleres dueña de este ingreso (abono o saldo), o `null` si
    *  es cualquier otro ingreso sin detalle (manual, abono de mesa, etc.) —
    *  ver reportes.service.ts::obtenerVentas. */
   reservaTallerId: string | null;
+  /** Venta manual de Caja General ("Registrar ingreso") dueña de este
+   *  ingreso, o `null` para cualquier otro ingreso sin detalle. */
+  ventaCajaId: string | null;
 }
 
 export type VentasFila = VentasFilaDetalle | VentasFilaSinDetalle;

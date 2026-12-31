@@ -99,6 +99,8 @@ function FilaVentaRow({ fila }: { fila: VentasFila }) {
           <BotonFactura origen={{ tipo: "venta_con_sentido", id: fila.id }} etiqueta="Ver" />
         ) : fila.reservaTallerId ? (
           <BotonFactura origen={{ tipo: "taller", id: fila.reservaTallerId }} etiqueta="Ver" />
+        ) : fila.ventaCajaId ? (
+          <BotonFactura origen={{ tipo: "venta_caja", id: fila.ventaCajaId }} etiqueta="Ver" />
         ) : (
           "—"
         )}

@@ -57,10 +57,13 @@ cajaRouter.post(
 );
 // Factura del ingreso manual con folio consecutivo (ver
 // caja.service.ts::registrarIngresoManual) — get-or-create, reimprimir
-// después siempre trae el mismo número.
+// después siempre trae el mismo número. También accesible con solo el
+// permiso del rol "Consulta financiera" (ver con_sentido.routes.ts, mismo
+// motivo: ese rol no entra a Caja General, pero sí necesita el botón "Ver
+// factura" de estas filas en su propio reporte de Ventas).
 cajaRouter.get(
   "/ventas/:id/factura",
-  requirePermission("general.caja.ver"),
+  requireAnyPermission("general.caja.ver", "general.reportes_financieros.ver"),
   asyncHandler(obtenerFacturaVentaManualController),
 );
 cajaRouter.post(

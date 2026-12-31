@@ -101,10 +101,13 @@ export interface VentasFilaSinDetalle {
   subtotal: number;
   metodo_pago: "efectivo" | "banco";
   area: string | null;
-  consecutivo: null;
+  consecutivo: string | null;
   /** Reserva de Talleres dueña de este ingreso (abono o saldo), o `null`
    *  para cualquier otro ingreso sin detalle — ver reportes.types.ts. */
   reservaTallerId: string | null;
+  /** Venta manual de Caja General ("Registrar ingreso") dueña de este
+   *  ingreso, o `null` para cualquier otro ingreso sin detalle. */
+  ventaCajaId: string | null;
 }
 
 export type VentasFila = VentasFilaDetalle | VentasFilaSinDetalle;

@@ -216,8 +216,9 @@ function repartirPorMetodoPago(
 export async function obtenerVentas(filtros: VentasFiltros): Promise<VentasReporte> {
   const { desde, hasta, metodo, cliente, producto } = filtros;
 
-  const [detalle, sinDetalle] = await Promise.all([
+  const [detalle, manuales, sinDetalle] = await Promise.all([
     repo.getVentasDetalle(desde, hasta, { metodo, cliente, producto }),
+    repo.getIngresosManualesDetalle(desde, hasta, { metodo }),
     repo.getIngresosSinDetalle(desde, hasta, { metodo }),
   ]);
 
@@ -266,6 +267,7 @@ export async function obtenerVentas(filtros: VentasFiltros): Promise<VentasRepor
     total_bancos += bancoContrib;
     return {
       tipo: "detalle",
+      origen: "con_sentido",
       id: String(d.id),
       fecha: d.fecha,
       producto: d.producto,
@@ -275,6 +277,51 @@ export async function obtenerVentas(filtros: VentasFiltros): Promise<VentasRepor
       metodo_pago: d.metodo_pago,
       area: d.area,
       consecutivo: d.consecutivo,
+    };
+  });
+
+  // Paso 1b — ítems de un ingreso manual de Caja General (ver
+  // reportes.repository.ts::getIngresosManualesDetalle): mismo cálculo de
+  // descuento/reparto por método que el Paso 1 de arriba, pero a nivel de
+  // VENTA completa (ventas.subtotal/total), no por línea individual — igual
+  // que con_sentido_ventas, que tampoco guarda descuento/método por ítem.
+  const filasManuales: VentasFila[] = manuales.map((d) => {
+    const ventaTotal = Number(d.venta_total);
+    const ventaSubtotal = Number(d.venta_subtotal);
+    const factorDescuento = ventaSubtotal > ventaTotal ? ventaTotal / ventaSubtotal : 1;
+    const subtotalNeto = Number(d.subtotal) * factorDescuento;
+
+    const montoEfectivo = Number(d.monto_efectivo);
+    const montoBanco = Number(d.monto_banco);
+    const metodoVenta: "efectivo" | "banco" | "mixto" | null =
+      montoEfectivo > 0 && montoBanco > 0 ? "mixto" : montoEfectivo > 0 ? "efectivo" : montoBanco > 0 ? "banco" : null;
+
+    const { efectivo_share, banco_share } = repartirPorMetodoPago(metodoVenta, subtotalNeto, ventaTotal, montoEfectivo, montoBanco);
+
+    let subtotal = subtotalNeto;
+    let efectivoContrib = efectivo_share;
+    let bancoContrib = banco_share;
+    if (metodo && metodoVenta === "mixto") {
+      const share = metodo === "efectivo" ? efectivo_share : banco_share;
+      subtotal = share;
+      efectivoContrib = metodo === "efectivo" ? share : 0;
+      bancoContrib = metodo === "banco" ? share : 0;
+    }
+
+    total_efectivo += efectivoContrib;
+    total_bancos += bancoContrib;
+    return {
+      tipo: "detalle",
+      origen: "caja_manual",
+      id: String(d.id),
+      fecha: d.fecha,
+      producto: d.producto,
+      cantidad: Number(d.cantidad),
+      precio_unitario: Number(d.precio_unitario),
+      subtotal,
+      metodo_pago: metodoVenta,
+      area: d.area,
+      consecutivo: d.consecutivo ?? null,
     };
   });
 
@@ -294,24 +341,19 @@ export async function obtenerVentas(filtros: VentasFiltros): Promise<VentasRepor
       subtotal,
       metodo_pago: s.metodo_pago,
       area: s.area,
-      // Un ingreso manual de Caja General sí tiene factura propia desde que
-      // se cobra (ver el JOIN de getIngresosSinDetalle) — null solo para
-      // cualquier otro ingreso sin detalle que de verdad no tiene ninguna.
-      consecutivo: s.consecutivo_caja_venta ?? null,
+      // Un ingreso manual de Caja General ya no llega acá (ver Paso 1b,
+      // getIngresosManualesDetalle, excluido en getIngresosSinDetalle) —
+      // cualquier otro ingreso sin detalle de verdad no tiene factura.
+      consecutivo: null,
       // Abono/saldo de una reserva de Talleres (ver talleres.service.ts::
       // crearReserva/cobrarSaldo) — con esto el frontend puede ofrecer "Ver
       // factura" (talleres.service.ts::obtenerFactura, la genera recién al
       // pedirla) en vez de dejar la fila sin ninguna acción.
       reservaTallerId: s.referencia_entidad === "reserva_taller" ? String(s.referencia_id) : null,
-      // Ingreso manual de Caja General ("Registrar ingreso") — su factura ya
-      // existe (eager, ver caja.service.ts::registrarIngresoManual) o se
-      // genera recién al pedirla (caja.service.ts::obtenerFacturaVentaManual),
-      // mismo get-or-create que los demás módulos.
-      ventaCajaId: s.referencia_entidad === "caja_ventas" ? String(s.referencia_id) : null,
     };
   });
 
-  const filas = [...filasDetalle, ...filasSinDetalle].sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const filas = [...filasDetalle, ...filasManuales, ...filasSinDetalle].sort((a, b) => a.fecha.localeCompare(b.fecha));
 
   const porDiaMap = new Map<string, number>();
   for (const fila of filas) {

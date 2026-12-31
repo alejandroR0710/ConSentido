@@ -24,6 +24,9 @@ export interface VentasFinancierasFiltros {
 /** Fila de Con Sentido — igual forma que `VentasFila` de `../reportes/api.ts`. */
 export interface VentasFilaDetalle {
   tipo: "detalle";
+  /** A qué endpoint de factura pegarle (ver BotonFactura.tsx) — mismo `id`
+   *  (venta_id) en ambos casos. */
+  origen: "con_sentido" | "caja_manual";
   id: string;
   fecha: string;
   producto: string;
@@ -45,9 +48,10 @@ export interface VentasFilaSinDetalle {
   subtotal: number;
   metodo_pago: "efectivo" | "banco";
   area: string | null;
-  consecutivo: string | null;
+  consecutivo: null;
+  /** Reserva de Talleres dueña de este ingreso (abono o saldo), o `null`
+   *  para cualquier otro ingreso sin detalle — ver reportes.types.ts. */
   reservaTallerId: string | null;
-  ventaCajaId: string | null;
 }
 
 export type VentasFila = VentasFilaDetalle | VentasFilaSinDetalle;

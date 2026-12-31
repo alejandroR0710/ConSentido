@@ -105,11 +105,12 @@ function TablaConSentido({ filas }: { filas: VentasFila[] }) {
                 <td className="whitespace-nowrap px-3 py-2">{etiquetaMetodoPago(f.metodo_pago)}</td>
                 <td className="whitespace-nowrap px-3 py-2">
                   {f.tipo === "detalle" ? (
-                    <BotonFactura origen={{ tipo: "venta_con_sentido", id: f.id }} etiqueta="Ver" />
+                    <BotonFactura
+                      origen={f.origen === "caja_manual" ? { tipo: "venta_caja", id: f.id } : { tipo: "venta_con_sentido", id: f.id }}
+                      etiqueta="Ver"
+                    />
                   ) : f.reservaTallerId ? (
                     <BotonFactura origen={{ tipo: "taller", id: f.reservaTallerId }} etiqueta="Ver" />
-                  ) : f.ventaCajaId ? (
-                    <BotonFactura origen={{ tipo: "venta_caja", id: f.ventaCajaId }} etiqueta="Ver" />
                   ) : (
                     "—"
                   )}

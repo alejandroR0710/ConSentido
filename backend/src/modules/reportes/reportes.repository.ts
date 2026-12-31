@@ -264,6 +264,62 @@ export async function getVentasDetalle(
 }
 
 /**
+ * Paso 1b — ítem a ítem de los ingresos manuales de Caja General
+ * ("Registrar ingreso" con productos, ver caja.service.ts::registrarIngresoManual).
+ * Esa venta vive en la tabla genérica `ventas` + `caja_ingreso_items` (no en
+ * con_sentido_ventas/con_sentido_venta_items), por eso getVentasDetalle nunca
+ * la ve — sin esto, caía en getIngresosSinDetalle como una sola fila "Sin
+ * detalle" por (venta × área × método), sin cantidad/precio_unitario/producto
+ * reales (igual se veía vacío en el Excel exportado, que solo copia estos
+ * mismos campos).
+ *
+ * El método de pago y su reparto se calculan a nivel de VENTA completa (no
+ * por área): igual que con_sentido_ventas, que también guarda un solo
+ * metodo_pago/monto_efectivo/monto_banco para toda la venta sin importar
+ * cuántas áreas tengan sus ítems (ver el comentario de registrarIngresoManual
+ * sobre por qué `ventas.modulo_id` es solo un "representante" simbólico). La
+ * subquery `mov` suma el efectivo/banco real de sus movimientos de Caja
+ * (siempre coincide exacto con v.total — son la plata que esta misma venta
+ * generó, no una invariante externa).
+ */
+export async function getIngresosManualesDetalle(
+  desde: string,
+  hasta: string,
+  filtros: { metodo?: "efectivo" | "banco" } = {},
+) {
+  const params: unknown[] = [desde, hasta];
+  let condicionMetodo = "";
+  if (filtros.metodo === "efectivo") condicionMetodo = " AND mov.monto_efectivo > 0";
+  else if (filtros.metodo === "banco") condicionMetodo = " AND mov.monto_banco > 0";
+
+  const result = await pool.query(
+    `SELECT v.id, DATE_FORMAT(v.created_at, '%Y-%m-%d') AS fecha,
+            cii.nombre AS producto, cii.cantidad, cii.precio_unitario, cii.subtotal,
+            m.slug AS area, f.numero AS consecutivo,
+            v.subtotal AS venta_subtotal, v.total AS venta_total,
+            mov.monto_efectivo, mov.monto_banco
+       FROM caja_ingreso_items cii
+       JOIN ventas v ON v.id = cii.venta_id
+       LEFT JOIN modulos m ON m.id = cii.modulo_origen_id
+       LEFT JOIN facturas f ON f.venta_id = v.id
+       JOIN (
+         SELECT referencia_id,
+                SUM(CASE WHEN metodo_pago = 'efectivo' THEN monto ELSE 0 END) AS monto_efectivo,
+                SUM(CASE WHEN metodo_pago = 'banco' THEN monto ELSE 0 END) AS monto_banco
+           FROM movimientos_caja
+          WHERE referencia_entidad = 'caja_ventas' AND tipo = 'ingreso'
+          GROUP BY referencia_id
+       ) mov ON mov.referencia_id = v.id
+      WHERE cii.modulo_origen_id IN ${MODULOS_ALCANCE_SUBQUERY}
+        AND DATE_FORMAT(v.created_at, '%Y-%m-%d') BETWEEN $1 AND $2
+        ${condicionMetodo}
+      ORDER BY v.created_at ASC, cii.id ASC`,
+    params,
+  );
+  return result.rows;
+}
+
+/**
  * Reporte "Ventas financieras" (rol Consulta financiera) — ventas de Migao
  * (El Rinconcito del Migao), a nivel de venta (una fila por orden cerrada, no
  * por ítem: a diferencia de Con Sentido, acá no hace falta el desglose por
@@ -394,20 +450,9 @@ export async function getIngresosSinDetalle(
             -- arma el botón "Ver factura" con reserva_id = referencia_id
             -- (talleres.repository.ts::getOrCrearFactura la genera recién
             -- al pedirla, no hace falta JOIN contra facturas acá).
-            mc.referencia_entidad, mc.referencia_id,
-            -- Un ingreso manual de Caja General ("Registrar ingreso", ver
-            -- caja.service.ts::registrarIngresoManual) SÍ genera su propia
-            -- factura al cobrar (facturas.venta_id, no con_sentido_venta_id
-            -- — es una venta de la tabla genérica ventas, con ítems en
-            -- caja_ingreso_items, no en con_sentido_venta_items, por eso el
-            -- Paso 1 de este reporte nunca la ve). Sin este JOIN, esa
-            -- factura ya existente quedaba invisible acá y la fila salía
-            -- siempre sin consecutivo aunque reimprimirla desde el
-            -- Historial de Caja sí mostrara su número.
-            f.numero AS consecutivo_caja_venta
+            mc.referencia_entidad, mc.referencia_id
        FROM movimientos_caja mc
        LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
-       LEFT JOIN facturas f ON f.venta_id = mc.referencia_id AND mc.referencia_entidad = 'caja_ventas'
       WHERE mc.tipo = 'ingreso'
         AND mc.modulo_origen_id IN ${MODULOS_ALCANCE_SUBQUERY}
         AND DATE_FORMAT(mc.created_at, '%Y-%m-%d') BETWEEN $1 AND $2
@@ -423,6 +468,11 @@ export async function getIngresosSinDetalle(
           mc.referencia_entidad = 'ecommerce_ventas'
           AND mc.referencia_id IN (SELECT id FROM con_sentido_ventas WHERE estado = 'completada')
         )
+        -- Ingresos manuales de Caja General con productos (ver
+        -- getIngresosManualesDetalle, Paso 1b) — sus ítems ya los cuentan ahí,
+        -- a diferencia de antes (consecutivo siempre en blanco) ya tienen su
+        -- propia fila por producto, no una sola fila "Sin detalle".
+        AND mc.referencia_entidad != 'caja_ventas'
         ${condiciones}
       ORDER BY mc.created_at ASC`,
     params,

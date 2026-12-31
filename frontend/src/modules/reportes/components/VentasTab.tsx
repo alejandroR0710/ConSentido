@@ -96,11 +96,12 @@ function FilaVentaRow({ fila }: { fila: VentasFila }) {
       <td className="whitespace-nowrap px-3 py-2">{etiquetaMetodoPago(fila.metodo_pago)}</td>
       <td className="whitespace-nowrap px-3 py-2">
         {fila.tipo === "detalle" ? (
-          <BotonFactura origen={{ tipo: "venta_con_sentido", id: fila.id }} etiqueta="Ver" />
+          <BotonFactura
+            origen={fila.origen === "caja_manual" ? { tipo: "venta_caja", id: fila.id } : { tipo: "venta_con_sentido", id: fila.id }}
+            etiqueta="Ver"
+          />
         ) : fila.reservaTallerId ? (
           <BotonFactura origen={{ tipo: "taller", id: fila.reservaTallerId }} etiqueta="Ver" />
-        ) : fila.ventaCajaId ? (
-          <BotonFactura origen={{ tipo: "venta_caja", id: fila.ventaCajaId }} etiqueta="Ver" />
         ) : (
           "—"
         )}

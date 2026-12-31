@@ -78,9 +78,14 @@ export interface VentasFiltros {
 }
 
 /** Fila con detalle de producto — una línea de `con_sentido_venta_items` de
- *  una venta completada (Paso 1). */
+ *  una venta completada (Paso 1) o de `caja_ingreso_items` de un ingreso
+ *  manual de Caja General con productos (Paso 1b, ver `origen`). */
 export interface VentasFilaDetalle {
   tipo: "detalle";
+  /** A qué endpoint de factura pegarle (ver BotonFactura.tsx): "con_sentido"
+   *  → conSentidoApi.obtenerFactura(id), "caja_manual" → cajaApi.obtenerFacturaVenta(id)
+   *  — mismo `id` (venta_id) en ambos casos. */
+  origen: "con_sentido" | "caja_manual";
   id: string;
   fecha: string;
   producto: string;
@@ -95,7 +100,7 @@ export interface VentasFilaDetalle {
 }
 
 /** Fila sin detalle de producto — un ingreso de `movimientos_caja` que no
- *  corresponde a una venta ya cubierta por el Paso 1 (Paso 2). */
+ *  corresponde a una venta ya cubierta por el Paso 1/1b (Paso 2). */
 export interface VentasFilaSinDetalle {
   tipo: "sin_detalle";
   id: string;
@@ -106,17 +111,14 @@ export interface VentasFilaSinDetalle {
   subtotal: number;
   metodo_pago: "efectivo" | "banco";
   area: string | null;
-  /** `facturas.numero` cuando este ingreso es una venta manual de Caja
-   *  General (ver `ventaCajaId`) — esa sí tiene factura propia. `null` para
-   *  cualquier otro ingreso sin detalle que de verdad no tiene ninguna. */
-  consecutivo: string | null;
+  /** Un ingreso sin detalle de verdad no tiene ninguna factura asociada —
+   *  siempre `null` (los que sí tienen, como los ingresos manuales de Caja
+   *  General, se cuentan en el Paso 1b como fila "detalle", no acá). */
+  consecutivo: null;
   /** Reserva de Talleres dueña de este ingreso (abono o saldo), o `null` si
    *  es cualquier otro ingreso sin detalle (manual, abono de mesa, etc.) —
    *  ver reportes.service.ts::obtenerVentas. */
   reservaTallerId: string | null;
-  /** Venta manual de Caja General ("Registrar ingreso") dueña de este
-   *  ingreso, o `null` para cualquier otro ingreso sin detalle. */
-  ventaCajaId: string | null;
 }
 
 export type VentasFila = VentasFilaDetalle | VentasFilaSinDetalle;

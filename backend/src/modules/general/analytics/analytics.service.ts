@@ -1,6 +1,22 @@
 import * as repo from "./analytics.repository";
 import type { AnalyticsConSentido, AnalyticsInsumos, AnalyticsPedidos, AnalyticsTalleres } from "./analytics.types";
 
+// Compartido entre el resumen de Bolsillo dentro de "Resumen General" y el
+// step independiente de Bolsillo — misma forma de dato, cada vista usa los
+// campos que necesita (el resumen no muestra usuario_nombre, el step sí).
+function mapMovimientoBolsillo(b: Awaited<ReturnType<typeof repo.getMovimientosBolsillo>>[number]) {
+  return {
+    id: b.id,
+    monto: Number(b.monto),
+    metodo_pago: b.metodo_pago,
+    motivo: b.motivo,
+    created_at: b.created_at,
+    categoria_nombre: b.categoria_nombre,
+    proveedor_nombre: b.proveedor_nombre,
+    usuario_nombre: b.usuario_nombre,
+  };
+}
+
 /**
  * Analíticas generales: resumen de movimientos de caja por todas las áreas
  */
@@ -36,16 +52,40 @@ export async function obtenerAnalyticsGeneral(desde: string, hasta: string) {
       egresos_efectivo: Number(m.egresos_efectivo),
       egresos_banco: Number(m.egresos_banco),
     })),
-    bolsillo: bolsillo.map((b) => ({
-      id: b.id,
-      monto: Number(b.monto),
-      metodo_pago: b.metodo_pago,
-      motivo: b.motivo,
-      created_at: b.created_at,
-      categoria_nombre: b.categoria_nombre,
-      proveedor_nombre: b.proveedor_nombre,
-    })),
+    bolsillo: bolsillo.map(mapMovimientoBolsillo),
   };
+}
+
+/**
+ * Step independiente de Bolsillo: el detalle completo de movimientos del
+ * rango (no se recorta a los de "Resumen General"), más los mismos montos
+ * agrupados por categoría y por proveedor para que el frontend pueda
+ * alternar cómo organizarlos sin volver a pedirle nada al backend.
+ */
+export async function obtenerAnalyticsBolsillo(desde: string, hasta: string) {
+  const movimientos = await repo.getMovimientosBolsillo(desde, hasta);
+  const detalle = movimientos.map(mapMovimientoBolsillo);
+
+  const total = detalle.reduce((acc, m) => acc + m.monto, 0);
+
+  const porCategoria = agruparPorEtiqueta(detalle, (m) => m.categoria_nombre);
+  const porProveedor = agruparPorEtiqueta(detalle, (m) => m.proveedor_nombre ?? "Sin proveedor");
+
+  return { total, detalle, porCategoria, porProveedor };
+}
+
+function agruparPorEtiqueta<T extends { monto: number }>(items: T[], etiquetaDe: (item: T) => string) {
+  const totales = new Map<string, { cantidad: number; total: number }>();
+  for (const item of items) {
+    const etiqueta = etiquetaDe(item);
+    const actual = totales.get(etiqueta) ?? { cantidad: 0, total: 0 };
+    actual.cantidad += 1;
+    actual.total += item.monto;
+    totales.set(etiqueta, actual);
+  }
+  return Array.from(totales.entries())
+    .map(([etiqueta, v]) => ({ etiqueta, cantidad: v.cantidad, total: v.total }))
+    .sort((a, b) => b.total - a.total);
 }
 
 /**

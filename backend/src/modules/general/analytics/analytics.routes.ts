@@ -9,6 +9,7 @@ import {
   obtenerAnalyticsInsumosController,
   obtenerAnalyticsTalleresController,
   obtenerAnalyticsPedidosController,
+  obtenerAnalyticsBolsilloController,
 } from "./analytics.controller";
 
 export const analyticsRouter = Router();
@@ -49,4 +50,10 @@ analyticsRouter.get(
   "/pedidos",
   requirePermission("general.dashboard.analytics.ver"),
   asyncHandler(obtenerAnalyticsPedidosController),
+);
+
+analyticsRouter.get(
+  "/bolsillo",
+  requirePermission("general.dashboard.analytics.ver"),
+  asyncHandler(obtenerAnalyticsBolsilloController),
 );

@@ -131,6 +131,26 @@ export interface AnalyticsPedidos {
   proximas_entregas: any[];
 }
 
+// Step independiente de Bolsillo: el detalle completo del rango más los
+// mismos montos ya agrupados por categoría y por proveedor (ver
+// analytics.service.ts::obtenerAnalyticsBolsillo) — el frontend solo elige
+// cuál de las dos agrupaciones mostrar, sin tener que calcularlas él mismo.
+export interface AnalyticsBolsillo {
+  total: number;
+  detalle: {
+    id: string;
+    monto: number;
+    metodo_pago: string;
+    motivo: string;
+    created_at: string;
+    categoria_nombre: string;
+    proveedor_nombre: string | null;
+    usuario_nombre: string | null;
+  }[];
+  porCategoria: { etiqueta: string; cantidad: number; total: number }[];
+  porProveedor: { etiqueta: string; cantidad: number; total: number }[];
+}
+
 export const analyticsApi = {
   obtenerGeneral: (desde: string, hasta: string) =>
     apiFetch<AnalyticsGeneral>(`/analytics/general?desde=${desde}&hasta=${hasta}`),
@@ -144,6 +164,8 @@ export const analyticsApi = {
     apiFetch<AnalyticsTalleres>(`/analytics/talleres?desde=${desde}&hasta=${hasta}`),
   obtenerPedidos: (desde: string, hasta: string) =>
     apiFetch<AnalyticsPedidos>(`/analytics/pedidos?desde=${desde}&hasta=${hasta}`),
+  obtenerBolsillo: (desde: string, hasta: string) =>
+    apiFetch<AnalyticsBolsillo>(`/analytics/bolsillo?desde=${desde}&hasta=${hasta}`),
 };
 
 export interface Rol {

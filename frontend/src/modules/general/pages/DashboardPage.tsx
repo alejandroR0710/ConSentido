@@ -7,10 +7,11 @@ import { ConSentidoAnalyticsSection } from "../components/ConSentidoAnalyticsSec
 import { InsumosAnalyticsSection } from "../components/InsumosAnalyticsSection";
 import { TalleresAnalyticsSection } from "../components/TalleresAnalyticsSection";
 import { PedidosAnalyticsSection } from "../components/PedidosAnalyticsSection";
+import { BolsilloAnalyticsSection } from "../components/BolsilloAnalyticsSection";
 import { ReiniciarTodoModal } from "../components/ReiniciarTodoModal";
 import { ReportesPage } from "../../reportes/pages/ReportesPage";
 
-type Seccion = "general" | "migao" | "consentido" | "insumos" | "talleres" | "pedidos" | "reportes";
+type Seccion = "general" | "migao" | "consentido" | "insumos" | "talleres" | "pedidos" | "reportes" | "bolsillo";
 
 const SECCIONES: { id: Seccion; label: string; icon: string }[] = [
   { id: "general", label: "Resumen General", icon: "📊" },
@@ -20,6 +21,7 @@ const SECCIONES: { id: Seccion; label: string; icon: string }[] = [
   { id: "insumos", label: "Insumos", icon: "📦" },
   { id: "talleres", label: "Talleres", icon: "🔧" },
   { id: "pedidos", label: "Pedidos", icon: "🚚" },
+  { id: "bolsillo", label: "Bolsillo", icon: "🟣" },
 ];
 
 export function DashboardPage() {
@@ -71,6 +73,7 @@ export function DashboardPage() {
           {seccionActual === "insumos" && <InsumosAnalyticsSection />}
           {seccionActual === "talleres" && <TalleresAnalyticsSection />}
           {seccionActual === "pedidos" && <PedidosAnalyticsSection />}
+          {seccionActual === "bolsillo" && <BolsilloAnalyticsSection />}
           {seccionActual === "reportes" && <ReportesPage />}
         </div>
 

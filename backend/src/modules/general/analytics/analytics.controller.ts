@@ -38,3 +38,9 @@ export async function obtenerAnalyticsPedidosController(req: Request, res: Respo
   const analytics = await service.obtenerAnalyticsPedidos(desde, hasta);
   return ok(res, analytics);
 }
+
+export async function obtenerAnalyticsBolsilloController(req: Request, res: Response) {
+  const { desde, hasta } = analyticsRangoSchema.parse(req.query);
+  const analytics = await service.obtenerAnalyticsBolsillo(desde, hasta);
+  return ok(res, analytics);
+}

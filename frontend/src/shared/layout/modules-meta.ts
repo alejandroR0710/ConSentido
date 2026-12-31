@@ -96,6 +96,10 @@ export const MODULES_META: ModuloMeta[] = [
   // sidebar (ver MODULO_FINAL_PATH en RoleNav.tsx) en vez de mezclarse con el
   // resto de módulos operativos del día a día.
   { slug: "general", label: "Usuarios", path: "/usuarios", icon: "👥", roles: ["Super Root", "Root"] },
+  // Pantalla propia y acotada del rol "Consulta financiera" (ver migración
+  // 2026-12-31_rol_consulta_financiera.sql): solo ventas de Con Sentido/Migao
+  // filtrables y exportables a Excel, sin nada más del Dashboard completo.
+  { slug: "general", label: "Reportes Financieros", path: "/reportes-financieros", icon: "📊", roles: ["Consulta financiera"] },
 ];
 
 /** Path que SIEMPRE se ancla al final del sidebar, después de los grupos en
@@ -120,6 +124,7 @@ export const ROLE_HOME: Record<string, string> = {
   Cocina: "/cocina",
   Mesero: "/mesero",
   Administrador: "/menu",
+  "Consulta financiera": "/reportes-financieros",
 };
 
 export interface NavGroupMeta {

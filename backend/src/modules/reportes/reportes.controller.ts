@@ -8,6 +8,7 @@ import {
   reportesPrestamosFiltrosSchema,
   reportesRangoSchema,
   reportesVentasFiltrosSchema,
+  reportesVentasFinancierasFiltrosSchema,
 } from "./reportes.schema";
 import * as service from "./reportes.service";
 import type {
@@ -17,6 +18,7 @@ import type {
   GastosReporte,
   PrestamosReporte,
   ResumenReporte,
+  VentasMigaoReporte,
   VentasPorTipoReporte,
   VentasReporte,
 } from "./reportes.types";
@@ -61,6 +63,20 @@ export async function obtenerPrestamosController(req: Request, res: Response) {
   const { destinatarioUsuarioId } = reportesPrestamosFiltrosSchema.parse(req.query);
   const prestamos = await service.obtenerPrestamos(destinatarioUsuarioId);
   return ok(res, prestamos);
+}
+
+/**
+ * "Ventas financieras" (rol Consulta financiera) — rutas propias, separadas
+ * de `/ventas` (Con Sentido) y sin equivalente existente para Migao. El
+ * `negocio` del filtro decide cuál de los dos reportes correr: no se mezclan
+ * en una sola query porque Con Sentido y Migao viven en tablas distintas
+ * (`con_sentido_ventas` vs. `ventas` genérica, ver reportes.repository.ts).
+ */
+export async function obtenerVentasFinancierasController(req: Request, res: Response) {
+  const filtros = reportesVentasFinancierasFiltrosSchema.parse(req.query);
+  const reporte =
+    filtros.negocio === "migao" ? await service.obtenerVentasMigao(filtros) : await service.obtenerVentas(filtros);
+  return ok(res, reporte);
 }
 
 /**
@@ -163,6 +179,40 @@ function mapearVentas(ventas: VentasReporte) {
   );
 
   return { nombreHoja: "Ventas", columnas, filas };
+}
+
+/** Ventas financieras de Migao — mismo criterio que `mapearVentas` (3 filas
+ *  de totales al final, mismas columnas que los datos). Sin `producto`/
+ *  `cantidad`/`precio_unitario`: este reporte es a nivel de venta, no de
+ *  ítem (ver getVentasMigaoDetalle). */
+function mapearVentasMigao(reporte: VentasMigaoReporte) {
+  const columnas: ColumnaExcel[] = [
+    { header: "Fecha", key: "fecha" },
+    { header: "Mesa", key: "mesa_numero" },
+    { header: "Cliente", key: "cliente_nombre" },
+    { header: "Mesero", key: "mesero_nombre" },
+    { header: "Método de pago", key: "metodo_pago" },
+    { header: "Total", key: "total", numFmt: FORMATO_MONTO },
+    { header: "Consecutivo", key: "consecutivo" },
+  ];
+
+  const filas: Record<string, unknown>[] = reporte.filas.map((f) => ({
+    fecha: f.fecha,
+    mesa_numero: f.mesa_numero,
+    cliente_nombre: f.cliente_nombre,
+    mesero_nombre: f.mesero_nombre,
+    metodo_pago: f.metodo_pago,
+    total: f.total,
+    consecutivo: f.consecutivo,
+  }));
+
+  filas.push(
+    { fecha: "TOTAL GENERAL", total: reporte.totales.total_general },
+    { fecha: "TOTAL EFECTIVO", total: reporte.totales.total_efectivo },
+    { fecha: "TOTAL BANCOS", total: reporte.totales.total_bancos },
+  );
+
+  return { nombreHoja: "Ventas Migao", columnas, filas };
 }
 
 /** Ventas por tipo — `porDia` ya es la tabla diaria Insumos/Con
@@ -435,5 +485,27 @@ export async function exportarReporteController(req: Request, res: Response) {
   const buffer = await generarExcel(resultado.nombreHoja, resultado.columnas, resultado.filas);
   res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   res.setHeader("Content-Disposition", `attachment; filename="${tipo}.xlsx"`);
+  res.send(buffer);
+}
+
+/**
+ * `GET /reportes/ventas-financieras/exportar` — export de "Ventas
+ * financieras", separado del endpoint `:tipo/exportar` de arriba a propósito
+ * (ver reportes.routes.ts): ese es 1 sola ruta para los 7 reportes del
+ * Dashboard completo, gateada solo por `general.dashboard.analytics.ver`.
+ * Ampliar su switch para aceptar "ventas-financieras" habría forzado abrirle
+ * esa misma ruta (y de paso Resumen/Gastos/Cierre-caja/Préstamos/
+ * Conciliación) al rol Consulta financiera, que solo debe ver ventas.
+ */
+export async function exportarVentasFinancierasController(req: Request, res: Response) {
+  const filtros = reportesVentasFinancierasFiltrosSchema.parse(req.query);
+  const resultado =
+    filtros.negocio === "migao"
+      ? mapearVentasMigao(await service.obtenerVentasMigao(filtros))
+      : mapearVentas(await service.obtenerVentas(filtros));
+
+  const buffer = await generarExcel(resultado.nombreHoja, resultado.columnas, resultado.filas);
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader("Content-Disposition", `attachment; filename="ventas-financieras-${filtros.negocio}.xlsx"`);
   res.send(buffer);
 }

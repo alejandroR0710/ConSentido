@@ -28,6 +28,7 @@ import { MigaoPage } from "./modules/migao/pages/MigaoPage";
 import { DetallePedidoPage } from "./modules/pedidos/pages/DetallePedidoPage";
 import { PedidosPage } from "./modules/pedidos/pages/PedidosPage";
 import { RotulosPage } from "./modules/pedidos/pages/RotulosPage";
+import { ReportesFinancierosPage } from "./modules/reportes_financieros/pages/ReportesFinancierosPage";
 import { UsuariosPage } from "./modules/general/pages/UsuariosPage";
 // Tablero (Scrum) SUSPENDIDO a pedido del cliente (2026-12-06) — ver también
 // la entrada de menú comentada en modules-meta.ts y la ruta más abajo.
@@ -95,6 +96,7 @@ export default function App() {
         <Route path="/tareas" element={<TareasPage />} />
         {/* <Route path="/tareas/tablero" element={<TableroPage />} /> */}
         <Route path="/usuarios" element={<UsuariosPage />} />
+        <Route path="/reportes-financieros" element={<ReportesFinancierosPage />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

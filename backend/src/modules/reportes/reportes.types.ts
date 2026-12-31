@@ -129,6 +129,33 @@ export interface VentasReporte {
   totales: VentasTotalesReporte;
 }
 
+/** Filtros opcionales del reporte de Ventas financieras de Migao. */
+export interface VentasMigaoFiltros {
+  desde: string;
+  hasta: string;
+  metodo?: "efectivo" | "banco";
+}
+
+/** Fila del reporte "Ventas financieras" de Migao — una por orden cerrada,
+ *  sin desglose de ítems (ver getVentasMigaoDetalle). `total` ya es el
+ *  dinero real cobrado (pagado_real.monto), no el bruto de la orden. */
+export interface VentasMigaoFila {
+  id: string;
+  fecha: string;
+  mesa_numero: number | null;
+  cliente_nombre: string | null;
+  mesero_nombre: string | null;
+  metodo_pago: string | null;
+  total: number;
+  consecutivo: string | null;
+}
+
+export interface VentasMigaoReporte {
+  filas: VentasMigaoFila[];
+  porDia: VentasPorDia[];
+  totales: VentasTotalesReporte;
+}
+
 /**
  * Reporte "Ventas por tipo" — pivot diario de las 3 líneas de negocio
  * (Insumos/Con Sentido/Talleres), mismo universo de filas que el Bloque D

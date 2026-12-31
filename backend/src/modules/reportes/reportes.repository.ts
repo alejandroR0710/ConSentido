@@ -251,6 +251,85 @@ export async function getVentasDetalle(
 }
 
 /**
+ * Reporte "Ventas financieras" (rol Consulta financiera) — ventas de Migao
+ * (El Rinconcito del Migao), a nivel de venta (una fila por orden cerrada, no
+ * por ítem: a diferencia de Con Sentido, acá no hace falta el desglose por
+ * producto, solo el total real cobrado). Migao no vive en
+ * `con_sentido_ventas`: sus ventas quedan en la tabla genérica `ventas`
+ * (`modulo_id` = el de slug 'migao'), por eso este reporte no reutiliza
+ * `getVentasDetalle`.
+ *
+ * `metodo_pago`/`pagado_real` se arman con el mismo patrón de 3 subconsultas
+ * LATERAL (siempre 0 o 1 fila por venta) de
+ * `migao.repository.ts::listOrdenesHistorial` — un `JOIN` directo a
+ * `movimientos_caja` multiplicaría filas en una cuenta dividida con varios
+ * pagos. Se usa `pagado_real.monto` (dinero real que sí entró a Caja) como
+ * `total` de la fila, no `v.total` (ese es el bruto de los ítems, puede
+ * incluir lo cerrado administrativamente) — mismo criterio que `cv.monto` en
+ * `getVentasDetalle`. La fila se descarta si fue puro pago administrativo sin
+ * nada de dinero real (igual que el `WHERE` de `listOrdenesHistorial`): un
+ * comp no es una venta real que deba alimentar un control financiero.
+ */
+export async function getVentasMigaoDetalle(
+  desde: string,
+  hasta: string,
+  filtros: { metodo?: "efectivo" | "banco" } = {},
+) {
+  const params: unknown[] = [desde, hasta];
+  let condicionMetodo = "";
+  if (filtros.metodo) {
+    params.push(filtros.metodo);
+    condicionMetodo = ` AND mc.metodo_pago = $${params.length}`;
+  }
+
+  const result = await pool.query(
+    `SELECT v.id, v.created_at, DATE_FORMAT(v.created_at, '%Y-%m-%d') AS fecha,
+            m.numero AS mesa_numero, c.nombre AS cliente_nombre, u.nombre AS mesero_nombre,
+            mc.metodo_pago, f.numero AS consecutivo, pagado_real.monto AS total
+       FROM ventas v
+       JOIN ordenes o ON o.id = v.orden_id
+       LEFT JOIN mesas m ON m.id = o.mesa_id
+       LEFT JOIN clientes c ON c.id = o.cliente_id
+       LEFT JOIN usuarios u ON u.id = o.mesero_id
+       LEFT JOIN facturas f ON f.venta_id = v.id
+       LEFT JOIN LATERAL (
+         SELECT
+           CASE WHEN COUNT(*) = 1 THEN MAX(inner_mc.metodo_pago)
+                WHEN COUNT(*) > 1 THEN GROUP_CONCAT(DISTINCT inner_mc.metodo_pago ORDER BY inner_mc.metodo_pago SEPARATOR '+')
+           END AS metodo_pago
+         FROM movimientos_caja inner_mc
+         WHERE inner_mc.referencia_entidad = 'ventas' AND inner_mc.referencia_id = v.id
+       ) mc ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE((SELECT SUM(pa.monto) FROM pagos pa
+                           WHERE pa.venta_id = v.id AND pa.metodo_pago = 'administrativo'), 0)
+              + COALESCE((SELECT SUM(csa.monto) FROM con_sentido_ventas csa
+                            JOIN migao_cuenta_partes cpa ON cpa.id = csa.parte_id
+                           WHERE cpa.venta_id = v.id AND csa.pago_administrativo = 1), 0) AS monto
+       ) adm ON true
+       LEFT JOIN LATERAL (
+         SELECT COUNT(*) AS movimientos, COALESCE(SUM(r.monto), 0) AS monto
+           FROM movimientos_caja r
+          WHERE r.tipo = 'ingreso'
+            AND ((r.referencia_entidad = 'ventas' AND r.referencia_id = v.id)
+              OR (r.referencia_entidad = 'con_sentido_ventas' AND r.referencia_id IN (
+                    SELECT csr.id FROM con_sentido_ventas csr
+                      JOIN migao_cuenta_partes cpr ON cpr.id = csr.parte_id
+                     WHERE cpr.venta_id = v.id)))
+       ) pagado_real ON true
+      WHERE v.modulo_id = (SELECT id FROM modulos WHERE slug = 'migao')
+        AND v.estado = 'completada'
+        AND o.estado = 'cerrada'
+        AND DATE_FORMAT(v.created_at, '%Y-%m-%d') BETWEEN $1 AND $2
+        AND (COALESCE(adm.monto, 0) = 0 OR pagado_real.movimientos > 0)
+        ${condicionMetodo}
+      ORDER BY v.created_at ASC`,
+    params,
+  );
+  return result.rows;
+}
+
+/**
  * Reporte "Ventas", Paso 2 — ingresos del alcance de negocio que NO
  * corresponden a una línea de producto ya cubierta por el Paso 1 (abonos de
  * pedidos, ingresos manuales de Caja General dentro del alcance...).

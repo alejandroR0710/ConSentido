@@ -61,6 +61,21 @@ export const reportesPrestamosFiltrosSchema = z.object({
 });
 export type ReportesPrestamosFiltrosInput = z.infer<typeof reportesPrestamosFiltrosSchema>;
 
+// Reporte "Ventas financieras" (rol Consulta financiera) — mismo rango +
+// `metodo` de `reportesVentasFiltrosSchema`, más `negocio` para elegir qué
+// query correr (Con Sentido reutiliza `getVentasDetalle`, Migao usa
+// `getVentasMigaoDetalle` — son dos tablas distintas, no hay un solo reporte
+// combinado). Sin `cliente`/`producto`: este rol solo filtra por fecha,
+// negocio y método de pago (ver el pedido original).
+export const reportesVentasFinancierasFiltrosSchema = z.intersection(
+  reportesRangoSchema,
+  z.object({
+    negocio: z.enum(["con_sentido", "migao"]),
+    metodo: z.enum(["efectivo", "banco"]).optional(),
+  }),
+);
+export type ReportesVentasFinancierasFiltrosInput = z.infer<typeof reportesVentasFinancierasFiltrosSchema>;
+
 // Task 9 — un único endpoint `GET /reportes/:tipo/exportar` para los 7
 // reportes; `tipo` restringe el param de ruta a exactamente estos 7 valores
 // (mismos slugs que las 7 rutas de datos de arriba, con guión en vez de

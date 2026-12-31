@@ -14,6 +14,9 @@ import type {
   ResumenVentasPorMesFila,
   VentasFila,
   VentasFiltros,
+  VentasMigaoFila,
+  VentasMigaoFiltros,
+  VentasMigaoReporte,
   VentasPorDia,
   VentasPorTipoDiaFila,
   VentasPorTipoReporte,
@@ -306,6 +309,72 @@ export async function obtenerVentas(filtros: VentasFiltros): Promise<VentasRepor
     .map(([fecha, total]) => ({ fecha, total }));
 
   const total_general = filas.reduce((acc, f) => acc + f.subtotal, 0);
+
+  return {
+    filas,
+    porDia,
+    totales: { total_general, total_efectivo, total_bancos },
+  };
+}
+
+/**
+ * Reporte "Ventas financieras" de Migao — mismo cálculo de `porDia`/`totales`
+ * que `obtenerVentas`, pero sin prorrateo: `movimientos_caja.metodo_pago`
+ * (CHECK constraint, ver schema.sql) solo puede ser `'efectivo'` o `'banco'`,
+ * nunca `'mixto'` — el único combinado posible acá es el string armado por
+ * `getVentasMigaoDetalle` para una cuenta dividida con métodos distintos
+ * (ej. `"efectivo+banco"`), repartido en partes iguales entre los métodos
+ * presentes a falta de un desglose exacto por método (no existe: son varios
+ * pagos reales de la misma venta, cada uno ya íntegro en su propio método).
+ */
+function repartirMetodoPagoMigao(metodoPago: string | null, total: number): { efectivo: number; banco: number } {
+  if (!metodoPago) return { efectivo: 0, banco: 0 };
+  const metodos = metodoPago.split("+");
+  if (metodos.length === 1) {
+    if (metodos[0] === "efectivo") return { efectivo: total, banco: 0 };
+    if (metodos[0] === "banco") return { efectivo: 0, banco: total };
+    return { efectivo: 0, banco: 0 };
+  }
+  const porMetodo = total / metodos.length;
+  return {
+    efectivo: metodos.includes("efectivo") ? porMetodo : 0,
+    banco: metodos.includes("banco") ? porMetodo : 0,
+  };
+}
+
+export async function obtenerVentasMigao(filtros: VentasMigaoFiltros): Promise<VentasMigaoReporte> {
+  const { desde, hasta, metodo } = filtros;
+  const detalle = await repo.getVentasMigaoDetalle(desde, hasta, { metodo });
+
+  let total_efectivo = 0;
+  let total_bancos = 0;
+
+  const filas: VentasMigaoFila[] = detalle.map((d) => {
+    const total = Number(d.total);
+    const { efectivo, banco } = repartirMetodoPagoMigao(d.metodo_pago, total);
+    total_efectivo += efectivo;
+    total_bancos += banco;
+    return {
+      id: String(d.id),
+      fecha: d.fecha,
+      mesa_numero: d.mesa_numero === null ? null : Number(d.mesa_numero),
+      cliente_nombre: d.cliente_nombre,
+      mesero_nombre: d.mesero_nombre,
+      metodo_pago: d.metodo_pago,
+      total,
+      consecutivo: d.consecutivo,
+    };
+  });
+
+  const porDiaMap = new Map<string, number>();
+  for (const fila of filas) {
+    porDiaMap.set(fila.fecha, (porDiaMap.get(fila.fecha) ?? 0) + fila.total);
+  }
+  const porDia: VentasPorDia[] = [...porDiaMap.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([fecha, total]) => ({ fecha, total }));
+
+  const total_general = filas.reduce((acc, f) => acc + f.total, 0);
 
   return {
     filas,

@@ -64,13 +64,14 @@ export type ReportesPrestamosFiltrosInput = z.infer<typeof reportesPrestamosFilt
 // Reporte "Ventas financieras" (rol Consulta financiera) — mismo rango +
 // `metodo` de `reportesVentasFiltrosSchema`, más `negocio` para elegir qué
 // query correr (Con Sentido reutiliza `getVentasDetalle`, Migao usa
-// `getVentasMigaoDetalle` — son dos tablas distintas, no hay un solo reporte
-// combinado). Sin `cliente`/`producto`: este rol solo filtra por fecha,
-// negocio y método de pago (ver el pedido original).
+// `getVentasMigaoDetalle` — son dos tablas distintas). "combinado" corre
+// ambas y las mezcla (ver reportes.service.ts::obtenerVentasCombinadas), no
+// es una tercera query propia. Sin `cliente`/`producto`: este rol solo
+// filtra por fecha, negocio y método de pago (ver el pedido original).
 export const reportesVentasFinancierasFiltrosSchema = z.intersection(
   reportesRangoSchema,
   z.object({
-    negocio: z.enum(["con_sentido", "migao"]),
+    negocio: z.enum(["con_sentido", "migao", "combinado"]),
     metodo: z.enum(["efectivo", "banco"]).optional(),
   }),
 );

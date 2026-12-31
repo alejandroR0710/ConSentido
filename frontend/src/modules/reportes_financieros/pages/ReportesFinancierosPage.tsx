@@ -9,6 +9,8 @@ import { periodoInicial, PeriodoSelector, type PeriodoValue } from "../../report
 import {
   reportesFinancierosApi,
   type Negocio,
+  type VentasCombinadaFila,
+  type VentasCombinadaReporte,
   type VentasFila,
   type VentasMigaoFila,
   type VentasMigaoReporte,
@@ -22,7 +24,8 @@ type MetodoFiltro = "" | "efectivo" | "banco";
 
 type DatosFinancieros =
   | { negocio: "con_sentido"; data: VentasReporte }
-  | { negocio: "migao"; data: VentasMigaoReporte };
+  | { negocio: "migao"; data: VentasMigaoReporte }
+  | { negocio: "combinado"; data: VentasCombinadaReporte };
 
 /** "YYYY-MM-DD" → "15/10/2026" (es-CO), construyendo el `Date` con
  *  año/mes/día explícitos para no desplazar un día por el huso horario del
@@ -169,6 +172,83 @@ function TablaMigao({ filas }: { filas: VentasMigaoFila[] }) {
   );
 }
 
+/** Vista "Combinado" — Con Sentido y Migao en una sola tabla, con una
+ *  columna "Negocio" al inicio para distinguir el origen de cada fila (las
+ *  dos fuentes no comparten columnas propias, ver `VentasCombinadaFila`):
+ *  "Descripción" normaliza `producto` (Con Sentido) y "Mesa N · cliente"
+ *  (Migao) a una sola columna de texto, y "Cantidad" queda en "—" para
+ *  Migao (no existe a ese nivel de detalle, ver getVentasMigaoDetalle). */
+function TablaCombinada({ filas }: { filas: VentasCombinadaFila[] }) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-brand-vanilla-dark dark:border-brand-green-700">
+      <table className="w-full text-left text-sm">
+        <thead className="bg-brand-green-50 text-brand-green-700 dark:bg-brand-green-700/30 dark:text-brand-vanilla">
+          <tr>
+            <th className="whitespace-nowrap px-3 py-2">Negocio</th>
+            <th className="whitespace-nowrap px-3 py-2">Consecutivo</th>
+            <th className="whitespace-nowrap px-3 py-2">Fecha</th>
+            <th className="px-3 py-2">Descripción</th>
+            <th className="whitespace-nowrap px-3 py-2 text-right">Cantidad</th>
+            <th className="whitespace-nowrap px-3 py-2 text-right">Total</th>
+            <th className="whitespace-nowrap px-3 py-2">Método de pago</th>
+            <th className="whitespace-nowrap px-3 py-2">Factura</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filas.length === 0 ? (
+            <tr>
+              <td colSpan={8} className="px-3 py-6 text-center text-brand-ink/60 dark:text-brand-vanilla/60">
+                No hay ventas en este rango con los filtros actuales.
+              </td>
+            </tr>
+          ) : (
+            filas.map((f) =>
+              f.negocio === "con_sentido" ? (
+                <tr key={`con_sentido-${f.tipo}-${f.id}`} className="border-t border-brand-vanilla-dark dark:border-brand-green-700">
+                  <td className="whitespace-nowrap px-3 py-2">Con Sentido</td>
+                  <td className="whitespace-nowrap px-3 py-2">{f.consecutivo ?? "—"}</td>
+                  <td className="whitespace-nowrap px-3 py-2">{formatFechaCorta(f.fecha)}</td>
+                  <td className="px-3 py-2">{f.producto ?? "Ingreso sin detalle"}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right">{f.cantidad ?? "—"}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{formatMoney(f.subtotal)}</td>
+                  <td className="whitespace-nowrap px-3 py-2">{etiquetaMetodoPago(f.metodo_pago)}</td>
+                  <td className="whitespace-nowrap px-3 py-2">
+                    {f.tipo === "detalle" ? (
+                      <BotonFactura
+                        origen={f.origen === "caja_manual" ? { tipo: "venta_caja", id: f.id } : { tipo: "venta_con_sentido", id: f.id }}
+                        etiqueta="Ver"
+                      />
+                    ) : f.reservaTallerId ? (
+                      <BotonFactura origen={{ tipo: "taller", id: f.reservaTallerId }} etiqueta="Ver" />
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                <tr key={`migao-${f.id}`} className="border-t border-brand-vanilla-dark dark:border-brand-green-700">
+                  <td className="whitespace-nowrap px-3 py-2">Migao</td>
+                  <td className="whitespace-nowrap px-3 py-2">{f.consecutivo ?? "—"}</td>
+                  <td className="whitespace-nowrap px-3 py-2">{formatFechaCorta(f.fecha)}</td>
+                  <td className="px-3 py-2">
+                    Mesa {f.mesa_numero ?? "—"} · {f.cliente_nombre ?? "Sin cliente"}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right">—</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{formatMoney(f.total)}</td>
+                  <td className="whitespace-nowrap px-3 py-2">{etiquetaMetodoPago(f.metodo_pago)}</td>
+                  <td className="whitespace-nowrap px-3 py-2">
+                    <BotonFactura origen={{ tipo: "venta", id: f.id }} etiqueta="Ver" />
+                  </td>
+                </tr>
+              ),
+            )
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /**
  * Pantalla propia del rol "Consulta financiera" (ver migración
  * 2026-12-31_rol_consulta_financiera.sql) — exclusiva para consultar y
@@ -205,9 +285,13 @@ export function ReportesFinancierosPage() {
         ? reportesFinancierosApi
             .obtenerConSentido(filtros)
             .then((data) => !cancelado && setDatos({ negocio: "con_sentido", data }))
-        : reportesFinancierosApi
-            .obtenerMigao(filtros)
-            .then((data) => !cancelado && setDatos({ negocio: "migao", data }));
+        : negocio === "migao"
+          ? reportesFinancierosApi
+              .obtenerMigao(filtros)
+              .then((data) => !cancelado && setDatos({ negocio: "migao", data }))
+          : reportesFinancierosApi
+              .obtenerCombinado(filtros)
+              .then((data) => !cancelado && setDatos({ negocio: "combinado", data }));
     promesa.catch((err) => {
       if (!cancelado) setError(err instanceof ApiError ? err.message : "No se pudieron cargar las ventas");
     });
@@ -243,7 +327,8 @@ export function ReportesFinancierosPage() {
       <div>
         <h1 className="text-xl font-semibold text-brand-green-700 dark:text-brand-vanilla">Reportes Financieros</h1>
         <p className="text-sm text-brand-ink/70 dark:text-brand-vanilla/70">
-          Consulta y descarga las ventas de Con Sentido y Migao, filtradas por fecha, negocio y método de pago.
+          Consulta y descarga las ventas de Con Sentido y Migao (por separado o combinadas), filtradas por fecha,
+          negocio y método de pago.
         </p>
       </div>
 
@@ -253,6 +338,7 @@ export function ReportesFinancierosPage() {
             [
               { valor: "con_sentido", etiqueta: "Con Sentido" },
               { valor: "migao", etiqueta: "Migao" },
+              { valor: "combinado", etiqueta: "Combinado" },
             ] as const
           ).map((o) => (
             <button
@@ -316,8 +402,10 @@ export function ReportesFinancierosPage() {
            *  este componente. */}
           {datos.negocio === "con_sentido" ? (
             <TablaConSentido filas={[...datos.data.filas].reverse()} />
-          ) : (
+          ) : datos.negocio === "migao" ? (
             <TablaMigao filas={[...datos.data.filas].reverse()} />
+          ) : (
+            <TablaCombinada filas={[...datos.data.filas].reverse()} />
           )}
           <TotalesFooter totales={datos.data.totales} />
         </>

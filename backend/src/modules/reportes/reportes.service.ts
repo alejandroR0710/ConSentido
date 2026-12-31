@@ -12,6 +12,8 @@ import type {
   PrestamosReporte,
   ResumenReporte,
   ResumenVentasPorMesFila,
+  VentasCombinadaFila,
+  VentasCombinadaReporte,
   VentasFila,
   VentasFiltros,
   VentasMigaoFila,
@@ -435,6 +437,42 @@ export async function obtenerVentasMigao(filtros: VentasMigaoFiltros): Promise<V
     filas,
     porDia,
     totales: { total_general, total_efectivo, total_bancos },
+  };
+}
+
+/**
+ * Reporte "Combinado" (Ventas financieras) — corre Con Sentido y Migao en
+ * paralelo (misma fuente que los dos de arriba, nunca una tercera query) y
+ * concatena sus filas en una sola lista ordenada por fecha, cada una
+ * etiquetada con `negocio` para que el frontend sepa a qué tabla/factura
+ * pertenece. `porDia`/`totales` son la suma punto a punto de ambos reportes
+ * — ya comparten las mismas 3 claves (total_general/efectivo/bancos), así
+ * que sumarlos directo es válido sin tener que volver a sumar desde `filas`.
+ */
+export async function obtenerVentasCombinadas(filtros: VentasMigaoFiltros): Promise<VentasCombinadaReporte> {
+  const [conSentido, migao] = await Promise.all([obtenerVentas(filtros), obtenerVentasMigao(filtros)]);
+
+  const filas: VentasCombinadaFila[] = [
+    ...conSentido.filas.map((f): VentasCombinadaFila => ({ negocio: "con_sentido", ...f })),
+    ...migao.filas.map((f): VentasCombinadaFila => ({ negocio: "migao", ...f })),
+  ].sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+  const porDiaMap = new Map<string, number>();
+  for (const d of [...conSentido.porDia, ...migao.porDia]) {
+    porDiaMap.set(d.fecha, (porDiaMap.get(d.fecha) ?? 0) + d.total);
+  }
+  const porDia: VentasPorDia[] = [...porDiaMap.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([fecha, total]) => ({ fecha, total }));
+
+  return {
+    filas,
+    porDia,
+    totales: {
+      total_general: conSentido.totales.total_general + migao.totales.total_general,
+      total_efectivo: conSentido.totales.total_efectivo + migao.totales.total_efectivo,
+      total_bancos: conSentido.totales.total_bancos + migao.totales.total_bancos,
+    },
   };
 }
 

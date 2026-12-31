@@ -12,7 +12,7 @@ import { apiFetch, apiFetchBlob } from "../../shared/api/client";
  * tipos del backend).
  */
 
-export type Negocio = "con_sentido" | "migao";
+export type Negocio = "con_sentido" | "migao" | "combinado";
 
 export interface VentasFinancierasFiltros {
   desde: string;
@@ -92,6 +92,17 @@ export interface VentasMigaoReporte {
   totales: VentasTotalesReporte;
 }
 
+/** Fila combinada — igual forma que `VentasCombinadaFila` de
+ *  `reportes.types.ts`: la fila de Con Sentido o de Migao tal cual, con un
+ *  `negocio` de más para saber cuál es y cómo renderizarla/pedir su factura. */
+export type VentasCombinadaFila = ({ negocio: "con_sentido" } & VentasFila) | ({ negocio: "migao" } & VentasMigaoFila);
+
+export interface VentasCombinadaReporte {
+  filas: VentasCombinadaFila[];
+  porDia: VentasPorDia[];
+  totales: VentasTotalesReporte;
+}
+
 function buildQuery(params: Record<string, string | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -107,6 +118,9 @@ export const reportesFinancierosApi = {
 
   obtenerMigao: (filtros: Omit<VentasFinancierasFiltros, "negocio">) =>
     apiFetch<VentasMigaoReporte>(`/reportes/ventas-financieras${buildQuery({ ...filtros, negocio: "migao" })}`),
+
+  obtenerCombinado: (filtros: Omit<VentasFinancierasFiltros, "negocio">) =>
+    apiFetch<VentasCombinadaReporte>(`/reportes/ventas-financieras${buildQuery({ ...filtros, negocio: "combinado" })}`),
 
   exportar: (filtros: VentasFinancierasFiltros) =>
     apiFetchBlob(`/reportes/ventas-financieras/exportar${buildQuery({ ...filtros })}`),

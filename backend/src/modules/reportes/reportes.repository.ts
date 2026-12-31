@@ -234,7 +234,17 @@ export async function getVentasDetalle(
   const result = await pool.query(
     `SELECT cv.id, cv.created_at, DATE_FORMAT(cv.created_at, '%Y-%m-%d') AS fecha,
             cvi.producto, cvi.cantidad, cvi.precio_unitario, cvi.subtotal,
-            cv.metodo_pago, m.slug AS area,
+            cv.metodo_pago,
+            -- Un carrito de tienda vinculado a una mesa (ver
+            -- con_sentido.service.ts::vincularCarritoTienda) nunca manda
+            -- moduloOrigenSlug al crear sus ítems — "sin concepto de área
+            -- propia", a propósito (con_sentido.repository.ts línea ~370) —
+            -- así que cvi.modulo_origen_id siempre es NULL ahí. Sin este
+            -- COALESCE, esas filas salían con "Área" en blanco en el Excel
+            -- exportado aunque sí sean ventas reales del catálogo de Con
+            -- Sentido; se les asigna esa área por defecto en vez de dejarlas
+            -- sin ninguna.
+            COALESCE(m.slug, 'con_sentido') AS area,
             -- Una venta del e-commerce (cv.origen = 'ecommerce') nunca genera
             -- su propia factura interna al llegar (ver
             -- integracion_ecommerce/ventas_ecommerce.ts::aplicarVenta —

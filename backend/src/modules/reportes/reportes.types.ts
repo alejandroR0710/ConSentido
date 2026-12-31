@@ -169,6 +169,23 @@ export interface VentasMigaoReporte {
 }
 
 /**
+ * Reporte "Combinado" (Ventas financieras, rol Consulta financiera) — Con
+ * Sentido + Migao en una sola lista ordenada por fecha, cada fila etiquetada
+ * con su `negocio` de origen. Son dos fuentes completamente distintas (tablas
+ * y forma de fila distintas, ver `VentasFila`/`VentasMigaoFila`) — esto solo
+ * las concatena y reordena, nunca las mezcla a nivel de query. `totales` es
+ * la suma simple de los totales de ambos reportes (ya son aditivos: mismas 3
+ * claves en los dos — total_general/total_efectivo/total_bancos).
+ */
+export type VentasCombinadaFila = ({ negocio: "con_sentido" } & VentasFila) | ({ negocio: "migao" } & VentasMigaoFila);
+
+export interface VentasCombinadaReporte {
+  filas: VentasCombinadaFila[];
+  porDia: VentasPorDia[];
+  totales: VentasTotalesReporte;
+}
+
+/**
  * Reporte "Ventas por tipo" — pivot diario de las 3 líneas de negocio
  * (Insumos/Con Sentido/Talleres), mismo universo de filas que el Bloque D
  * del Resumen (`ingresosPorTipo`) pero agrupado por día. Ver

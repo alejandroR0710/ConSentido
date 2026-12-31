@@ -18,6 +18,7 @@ import type {
   GastosReporte,
   PrestamosReporte,
   ResumenReporte,
+  VentasCombinadaReporte,
   VentasMigaoReporte,
   VentasPorTipoReporte,
   VentasReporte,
@@ -68,14 +69,20 @@ export async function obtenerPrestamosController(req: Request, res: Response) {
 /**
  * "Ventas financieras" (rol Consulta financiera) — rutas propias, separadas
  * de `/ventas` (Con Sentido) y sin equivalente existente para Migao. El
- * `negocio` del filtro decide cuál de los dos reportes correr: no se mezclan
- * en una sola query porque Con Sentido y Migao viven en tablas distintas
- * (`con_sentido_ventas` vs. `ventas` genérica, ver reportes.repository.ts).
+ * `negocio` del filtro decide cuál de los tres reportes correr: "combinado"
+ * corre los otros dos en paralelo y los mezcla (ver
+ * service.obtenerVentasCombinadas) — Con Sentido y Migao siguen viviendo en
+ * tablas distintas (`con_sentido_ventas` vs. `ventas` genérica, ver
+ * reportes.repository.ts), nunca una sola query de verdad combinada.
  */
 export async function obtenerVentasFinancierasController(req: Request, res: Response) {
   const filtros = reportesVentasFinancierasFiltrosSchema.parse(req.query);
   const reporte =
-    filtros.negocio === "migao" ? await service.obtenerVentasMigao(filtros) : await service.obtenerVentas(filtros);
+    filtros.negocio === "migao"
+      ? await service.obtenerVentasMigao(filtros)
+      : filtros.negocio === "combinado"
+        ? await service.obtenerVentasCombinadas(filtros)
+        : await service.obtenerVentas(filtros);
   return ok(res, reporte);
 }
 
@@ -213,6 +220,61 @@ function mapearVentasMigao(reporte: VentasMigaoReporte) {
   );
 
   return { nombreHoja: "Ventas Migao", columnas, filas };
+}
+
+/** Ventas financieras combinadas (Con Sentido + Migao) — una sola hoja con
+ *  una columna "Negocio" para distinguir el origen de cada fila, ya que las
+ *  dos fuentes no comparten columnas propias (Con Sentido es por ítem,
+ *  Migao por orden cerrada): `descripcion` normaliza `producto` (Con
+ *  Sentido) y "Mesa N · cliente" (Migao) a una sola columna de texto, y
+ *  `cantidad`/`precio_unitario`/`area` quedan en blanco para Migao (no
+ *  existen a ese nivel de detalle). */
+function mapearVentasCombinada(reporte: VentasCombinadaReporte) {
+  const columnas: ColumnaExcel[] = [
+    { header: "Negocio", key: "negocio" },
+    { header: "Fecha", key: "fecha" },
+    { header: "Descripción", key: "descripcion" },
+    { header: "Cantidad", key: "cantidad" },
+    { header: "Precio unitario", key: "precio_unitario", numFmt: FORMATO_MONTO },
+    { header: "Total", key: "total", numFmt: FORMATO_MONTO },
+    { header: "Método de pago", key: "metodo_pago" },
+    { header: "Área", key: "area" },
+    { header: "Consecutivo", key: "consecutivo" },
+  ];
+
+  const filas: Record<string, unknown>[] = reporte.filas.map((f) =>
+    f.negocio === "con_sentido"
+      ? {
+          negocio: "Con Sentido",
+          fecha: f.fecha,
+          descripcion: f.producto ?? "Ingreso sin detalle",
+          cantidad: f.cantidad,
+          precio_unitario: f.precio_unitario,
+          total: f.subtotal,
+          metodo_pago: f.metodo_pago,
+          area: f.area,
+          consecutivo: f.consecutivo,
+        }
+      : {
+          negocio: "Migao",
+          fecha: f.fecha,
+          descripcion: `Mesa ${f.mesa_numero ?? "—"} · ${f.cliente_nombre ?? "Sin cliente"}`,
+          cantidad: null,
+          precio_unitario: null,
+          total: f.total,
+          metodo_pago: f.metodo_pago,
+          area: null,
+          consecutivo: f.consecutivo,
+        },
+  );
+
+  filas.push(
+    { fecha: "TOTAL GENERAL", total: reporte.totales.total_general },
+    { fecha: "TOTAL EFECTIVO", total: reporte.totales.total_efectivo },
+    { fecha: "TOTAL BANCOS", total: reporte.totales.total_bancos },
+  );
+
+  return { nombreHoja: "Ventas combinadas", columnas, filas };
 }
 
 /** Ventas por tipo — `porDia` ya es la tabla diaria Insumos/Con
@@ -502,7 +564,9 @@ export async function exportarVentasFinancierasController(req: Request, res: Res
   const resultado =
     filtros.negocio === "migao"
       ? mapearVentasMigao(await service.obtenerVentasMigao(filtros))
-      : mapearVentas(await service.obtenerVentas(filtros));
+      : filtros.negocio === "combinado"
+        ? mapearVentasCombinada(await service.obtenerVentasCombinadas(filtros))
+        : mapearVentas(await service.obtenerVentas(filtros));
 
   const buffer = await generarExcel(resultado.nombreHoja, resultado.columnas, resultado.filas);
   res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");

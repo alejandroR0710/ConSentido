@@ -5,9 +5,10 @@ import type { AnalyticsConSentido, AnalyticsInsumos, AnalyticsPedidos, Analytics
  * Analíticas generales: resumen de movimientos de caja por todas las áreas
  */
 export async function obtenerAnalyticsGeneral(desde: string, hasta: string) {
-  const [movimientosPorModulo, totales] = await Promise.all([
+  const [movimientosPorModulo, totales, bolsillo] = await Promise.all([
     repo.getMovimientosPorModulo(desde, hasta),
     repo.getTotalesMovimientos(desde, hasta),
+    repo.getMovimientosBolsillo(desde, hasta),
   ]);
 
   // Totales reales del rango — NO la suma de `movimientosPorModulo`: esa
@@ -34,6 +35,15 @@ export async function obtenerAnalyticsGeneral(desde: string, hasta: string) {
       banco: Number(m.banco),
       egresos_efectivo: Number(m.egresos_efectivo),
       egresos_banco: Number(m.egresos_banco),
+    })),
+    bolsillo: bolsillo.map((b) => ({
+      id: b.id,
+      monto: Number(b.monto),
+      metodo_pago: b.metodo_pago,
+      motivo: b.motivo,
+      created_at: b.created_at,
+      categoria_nombre: b.categoria_nombre,
+      proveedor_nombre: b.proveedor_nombre,
     })),
   };
 }

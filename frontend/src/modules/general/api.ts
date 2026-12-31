@@ -59,6 +59,17 @@ export interface AnalyticsGeneral {
     egresos_efectivo: number;
     egresos_banco: number;
   }[];
+  // Movimientos de Bolsillo del rango — plata personal/del dueño, nunca
+  // asociada a ningún área, así que no tiene modulo_nombre/modulo_id.
+  bolsillo: {
+    id: string;
+    monto: number;
+    metodo_pago: string;
+    motivo: string;
+    created_at: string;
+    categoria_nombre: string;
+    proveedor_nombre: string | null;
+  }[];
 }
 
 export interface AnalyticsConSentido {

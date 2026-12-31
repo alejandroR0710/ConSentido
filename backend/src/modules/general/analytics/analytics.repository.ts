@@ -37,6 +37,25 @@ export async function getTotalesMovimientos(desde: string, hasta: string) {
   return result.rows[0];
 }
 
+/** Detalle de "Bolsillo" del rango (ver caja.service.ts::registrarBolsillo) —
+ *  no tiene área propia (es plata personal/del dueño, nunca se asocia a
+ *  ningún módulo), así que a diferencia de getMovimientosPorModulo esto no
+ *  intenta atribuirle una: solo categoría, proveedor, monto y método. */
+export async function getMovimientosBolsillo(desde: string, hasta: string) {
+  const result = await pool.query(
+    `SELECT mc.id, mc.monto, mc.metodo_pago, mc.motivo, mc.created_at,
+            cg.nombre AS categoria_nombre, p.nombre AS proveedor_nombre
+       FROM movimientos_caja mc
+       JOIN categorias_gasto cg ON cg.id = mc.categoria_gasto_id
+       LEFT JOIN proveedores p ON p.id = mc.proveedor_id
+      WHERE DATE_FORMAT(mc.created_at, '%Y-%m-%d') BETWEEN $1 AND $2
+        AND mc.es_bolsillo = true
+      ORDER BY mc.created_at DESC`,
+    [desde, hasta],
+  );
+  return result.rows;
+}
+
 export async function getMovimientosPorModulo(desde: string, hasta: string) {
   const result = await pool.query(
     `WITH mov AS (

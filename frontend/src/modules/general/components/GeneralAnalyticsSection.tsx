@@ -111,6 +111,47 @@ function RangoBlock({ titulo, datos }: { titulo: string; datos: AnalyticsGeneral
               </div>
             )}
           </div>
+
+          <div>
+            <div className="mb-3 flex items-center gap-2">
+              <h4 className="text-sm font-semibold text-brand-green-700 dark:text-brand-vanilla">
+                Bolsillo
+              </h4>
+              <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-700 dark:bg-purple-900/40 dark:text-purple-400">
+                🟣 Plata personal, sin área
+              </span>
+            </div>
+            {datos.bolsillo.length === 0 ? (
+              <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">
+                Sin movimientos de Bolsillo en este rango.
+              </p>
+            ) : (
+              <div className="rounded-lg border border-brand-vanilla-dark dark:border-brand-green-700">
+                <ul className="flex flex-col divide-y divide-brand-vanilla-dark dark:divide-brand-green-700">
+                  {datos.bolsillo.map((b) => (
+                    <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
+                      <div className="min-w-0">
+                        <div className="font-medium text-brand-ink dark:text-brand-vanilla">
+                          {b.categoria_nombre}
+                        </div>
+                        <div className="text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
+                          {new Date(b.created_at).toLocaleString("es")}
+                          {b.proveedor_nombre && ` · ${b.proveedor_nombre}`}
+                          {b.motivo && ` · ${b.motivo}`}
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-semibold capitalize text-brand-ink dark:text-brand-vanilla">
+                        {b.metodo_pago} {formatMoney(b.monto)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex justify-end border-t border-brand-vanilla-dark p-3 text-sm font-semibold text-brand-ink dark:border-brand-green-700 dark:text-brand-vanilla">
+                  Total: {formatMoney(datos.bolsillo.reduce((acc, b) => acc + b.monto, 0))}
+                </div>
+              </div>
+            )}
+          </div>
         </>
       )}
     </div>

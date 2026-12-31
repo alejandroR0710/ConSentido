@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { authMiddleware } from "../../shared/middlewares/auth.middleware";
-import { requirePermission } from "../../shared/middlewares/rbac.middleware";
+import { requireAnyPermission, requirePermission } from "../../shared/middlewares/rbac.middleware";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
   abrirMesaController,
@@ -77,10 +77,13 @@ talleresRouter.post(
   asyncHandler(agregarConsumoController),
 );
 
-// Factura de la reserva (abono + saldo) — mismo permiso que ver el detalle,
-// es una lectura más, no una acción nueva.
+// Factura de la reserva (abono + saldo) — mismo permiso que ver el detalle
+// (es una lectura más, no una acción nueva), o el del rol "Consulta
+// financiera" (ver con_sentido.routes.ts, mismo motivo: ese rol no entra al
+// módulo de Talleres, pero sí necesita el botón "Ver factura" de las filas
+// de taller en su propio reporte de Ventas).
 talleresRouter.get(
   "/reservas/:id/factura",
-  requirePermission("talleres.reservas.ver"),
+  requireAnyPermission("talleres.reservas.ver", "general.reportes_financieros.ver"),
   asyncHandler(obtenerFacturaController),
 );

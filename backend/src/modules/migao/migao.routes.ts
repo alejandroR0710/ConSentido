@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { authMiddleware } from "../../shared/middlewares/auth.middleware";
-import { requirePermission } from "../../shared/middlewares/rbac.middleware";
+import { requireAnyPermission, requirePermission } from "../../shared/middlewares/rbac.middleware";
 import { crearUploaderImagen } from "../../shared/middlewares/upload.middleware";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
@@ -273,9 +273,12 @@ migaoRouter.get(
 );
 // Reimprimir desde Caja General → Historial: ahí cada movimiento guarda el
 // venta_id (referencia_id), no el orden_id — ver migao.service.ts::obtenerFacturaVenta.
+// También accesible con solo el permiso del rol "Consulta financiera" (ver
+// con_sentido.routes.ts, mismo motivo: ese rol no tiene migao.ordenes.ver,
+// pero sí necesita el botón "Ver factura" de su propio reporte de Migao).
 migaoRouter.get(
   "/ventas/:id/factura",
-  requirePermission("migao.ordenes.ver"),
+  requireAnyPermission("migao.ordenes.ver", "general.reportes_financieros.ver"),
   asyncHandler(obtenerFacturaVentaController),
 );
 // El mesero cambia la mesa de una orden abierta (ej. los comensales se

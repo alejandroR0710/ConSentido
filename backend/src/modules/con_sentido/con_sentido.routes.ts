@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { authMiddleware } from "../../shared/middlewares/auth.middleware";
-import { requirePermission } from "../../shared/middlewares/rbac.middleware";
+import { requireAnyPermission, requirePermission } from "../../shared/middlewares/rbac.middleware";
 import { asyncHandler } from "../../shared/utils/async-handler";
 import {
   actualizarAreaCategoriaController,
@@ -42,9 +42,15 @@ conSentidoRouter.post("/clientes", requirePermission("con_sentido.clientes.crear
 
 conSentidoRouter.get("/ventas", requirePermission("con_sentido.ventas.ver"), asyncHandler(listarVentasController));
 conSentidoRouter.get("/ventas/:id", requirePermission("con_sentido.ventas.ver"), asyncHandler(obtenerVentaController));
+// También accesible con solo el permiso del rol "Consulta financiera" (ver
+// 2026-12-31_rol_consulta_financiera.sql): ese rol no tiene con_sentido.
+// ventas.ver (no puede entrar al módulo completo de Con Sentido), pero sí
+// necesita poder abrir la factura de cada fila desde su propio reporte
+// (ReportesFinancierosPage, botón "Ver factura" agregado junto a reportes.
+// repository.ts::getVentasDetalle).
 conSentidoRouter.get(
   "/ventas/:id/factura",
-  requirePermission("con_sentido.ventas.ver"),
+  requireAnyPermission("con_sentido.ventas.ver", "general.reportes_financieros.ver"),
   asyncHandler(obtenerFacturaVentaController),
 );
 conSentidoRouter.post("/ventas", requirePermission("con_sentido.ventas.crear"), asyncHandler(registrarVentaController));

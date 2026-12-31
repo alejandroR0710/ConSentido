@@ -168,6 +168,73 @@ export async function cobrarSaldo(reservaId: string, input: CobrarSaldoInput, us
   }
 }
 
+/**
+ * Factura imprimible de una reserva de taller — mismo formato normalizado
+ * que con_sentido.service.ts::obtenerFacturaVenta/migao.service.ts::
+ * obtenerFacturaOrden (mesa/mesero/comensal quedan null, acá no aplican)
+ * para reusar el mismo componente de impresión del frontend (BotonFactura/
+ * ReciboImprimible). Se genera perezosamente (repo.getOrCrearFactura) la
+ * primera vez que alguien la pide — igual que Con Sentido, no hace falta
+ * backfillear ninguna reserva vieja con una migración de datos.
+ *
+ * Una reserva 'reservado' sin ningún pago todavía (abono en $0, caso
+ * teórico) no tiene nada que facturar — mismo criterio que
+ * con_sentido.service.ts::obtenerFacturaVenta con una venta 'pendiente'.
+ * Una reserva 'cancelado' tampoco: cancelarReserva ya revirtió el dinero
+ * cobrado, no hubo una venta real.
+ */
+export async function obtenerFactura(reservaId: string) {
+  const row = await repo.getReservaById(reservaId);
+  if (!row) throw Errors.notFound("Reserva de taller no encontrada");
+  if (row.estado === "cancelado") {
+    throw Errors.conflict("Esta reserva fue cancelada — no tiene factura");
+  }
+
+  const [participantes, movimientos] = await Promise.all([
+    repo.listParticipantes(reservaId),
+    cajaRepo.listMovimientosPorReferencia("reserva_taller", reservaId),
+  ]);
+  const pagos = movimientos
+    .filter((m: { tipo: string }) => m.tipo === "ingreso")
+    .map((m: { metodo_pago: string; monto: string }) => ({
+      metodoPago: m.metodo_pago,
+      monto: Number(m.monto),
+      referencia: null as string | null,
+    }));
+  if (pagos.length === 0) {
+    throw Errors.conflict("Esta reserva todavía no tiene ningún pago registrado — no tiene factura todavía");
+  }
+
+  const monto = Number(row.monto_total);
+  const factura = await repo.getOrCrearFactura({ reservaTallerId: reservaId, subtotal: monto, total: monto });
+
+  const descripcionParticipantes = participantes.length ? ` — ${participantes.map((p) => p.nombre).join(", ")}` : "";
+
+  return {
+    numeroFactura: factura.numero as string,
+    fecha: row.created_at,
+    mesaNumero: null,
+    mesaPiso: null,
+    meseroNombre: null,
+    comensalNumero: null,
+    descripcion: `Taller/Experiencia de ${row.responsable} — ${row.cantidad_personas} persona(s)${descripcionParticipantes}`,
+    items: [
+      {
+        productoNombre: `Taller/Experiencia — ${row.responsable}`,
+        cantidad: 1,
+        precioUnitario: monto,
+        subtotal: monto,
+      },
+    ],
+    subtotal: monto,
+    descuentoPorcentaje: 0,
+    descuentoMonto: 0,
+    total: monto,
+    pagos,
+    propina: null,
+  };
+}
+
 /** Pesos (string DECIMAL del driver o number) → centavos enteros. Todo el
  *  reparto de cerrarTaller se hace en centavos para que la suma se conserve
  *  exacta (sin errores de punto flotante que creen o pierdan un centavo). */

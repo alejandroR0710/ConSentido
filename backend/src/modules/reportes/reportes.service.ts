@@ -295,6 +295,11 @@ export async function obtenerVentas(filtros: VentasFiltros): Promise<VentasRepor
       metodo_pago: s.metodo_pago,
       area: s.area,
       consecutivo: null,
+      // Abono/saldo de una reserva de Talleres (ver talleres.service.ts::
+      // crearReserva/cobrarSaldo) — con esto el frontend puede ofrecer "Ver
+      // factura" (talleres.service.ts::obtenerFactura, la genera recién al
+      // pedirla) en vez de dejar la fila sin ninguna acción.
+      reservaTallerId: s.referencia_entidad === "reserva_taller" ? String(s.referencia_id) : null,
     };
   });
 

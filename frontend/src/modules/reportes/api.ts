@@ -102,6 +102,9 @@ export interface VentasFilaSinDetalle {
   metodo_pago: "efectivo" | "banco";
   area: string | null;
   consecutivo: null;
+  /** Reserva de Talleres dueña de este ingreso (abono o saldo), o `null`
+   *  para cualquier otro ingreso sin detalle — ver reportes.types.ts. */
+  reservaTallerId: string | null;
 }
 
 export type VentasFila = VentasFilaDetalle | VentasFilaSinDetalle;

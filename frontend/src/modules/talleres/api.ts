@@ -1,4 +1,5 @@
 import { apiFetch } from "../../shared/api/client";
+import type { FacturaOrden } from "../migao/api";
 
 // "mixto" no es un método real en la base (ver backend shared/utils/pago-mixto.ts):
 // es una comodidad de UI que el backend descompone en 1-2 movimientos ya con
@@ -133,4 +134,8 @@ export const talleresApi = {
       method: "POST",
       body: item,
     }),
+  // Factura de la reserva (abono + saldo) — misma forma normalizada
+  // (FacturaOrden, ver migao/api.ts) que ya devuelven Con Sentido y Migao,
+  // para reusar el mismo BotonFactura/ReciboImprimible.
+  obtenerFactura: (reservaId: string) => apiFetch<FacturaOrden>(`/talleres/reservas/${reservaId}/factura`),
 };

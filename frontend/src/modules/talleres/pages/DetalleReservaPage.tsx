@@ -13,6 +13,7 @@ import {
 import { formatMoney } from "../../../shared/format/money";
 import { useRegistrarRefresco } from "../../../shared/refresh/RefrescoContext";
 import { migaoApi, type Producto } from "../../migao/api";
+import { BotonFactura } from "../../migao/components/BotonFactura";
 import { SelectorProductoModal } from "../../migao/components/SelectorProductoModal";
 import { talleresApi, type PagoInput, type ReservaTallerDetalle } from "../api";
 
@@ -389,6 +390,17 @@ export function DetalleReservaPage() {
               >
                 Cobrar saldo
               </button>
+            )}
+            {/* Factura de lo ya cobrado (abono + saldo) — una reserva
+                'cancelado' no tiene (ver talleres.service.ts::obtenerFactura). */}
+            {reserva.estado !== "cancelado" && (
+              <div className="mt-3">
+                <BotonFactura
+                  origen={{ tipo: "taller", id: reserva.id }}
+                  etiqueta="Ver factura"
+                  className="w-full rounded-md border border-brand-vanilla-dark px-4 py-2 text-sm font-medium text-brand-ink/70 hover:bg-brand-green-50 disabled:opacity-60 dark:border-brand-green-700 dark:text-brand-vanilla/70 dark:hover:bg-brand-green-700/40"
+                />
+              </div>
             )}
           </div>
 

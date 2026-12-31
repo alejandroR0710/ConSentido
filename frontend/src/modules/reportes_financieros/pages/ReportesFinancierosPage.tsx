@@ -106,6 +106,8 @@ function TablaConSentido({ filas }: { filas: VentasFila[] }) {
                 <td className="whitespace-nowrap px-3 py-2">
                   {f.tipo === "detalle" ? (
                     <BotonFactura origen={{ tipo: "venta_con_sentido", id: f.id }} etiqueta="Ver" />
+                  ) : f.reservaTallerId ? (
+                    <BotonFactura origen={{ tipo: "taller", id: f.reservaTallerId }} etiqueta="Ver" />
                   ) : (
                     "—"
                   )}

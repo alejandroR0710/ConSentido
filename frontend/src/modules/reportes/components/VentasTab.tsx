@@ -97,6 +97,8 @@ function FilaVentaRow({ fila }: { fila: VentasFila }) {
       <td className="whitespace-nowrap px-3 py-2">
         {fila.tipo === "detalle" ? (
           <BotonFactura origen={{ tipo: "venta_con_sentido", id: fila.id }} etiqueta="Ver" />
+        ) : fila.reservaTallerId ? (
+          <BotonFactura origen={{ tipo: "taller", id: fila.reservaTallerId }} etiqueta="Ver" />
         ) : (
           "—"
         )}

@@ -72,3 +72,8 @@ export async function agregarConsumoController(req: Request, res: Response) {
   const item = await service.agregarConsumo(req.params.id, data, req.auth!.usuarioId);
   return created(res, item);
 }
+
+export async function obtenerFacturaController(req: Request, res: Response) {
+  const factura = await service.obtenerFactura(req.params.id);
+  return ok(res, factura);
+}

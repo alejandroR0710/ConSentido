@@ -5,20 +5,24 @@ import { cajaApi } from "../../caja/api";
 import { facturaCajaAReciboProps } from "../../caja/factura";
 import { conSentidoApi } from "../../con_sentido/api";
 import { pedidosApi } from "../../pedidos/api";
+import { talleresApi } from "../../talleres/api";
 import { migaoApi } from "../api";
 import { facturaAReciboProps } from "../factura";
 
 // "orden"/"venta" son de Migao (una orden cerrada genera una venta);
 // "venta_con_sentido" es el flujo de venta directa de Con Sentido;
 // "venta_caja" es un ingreso manual registrado directo desde Caja General
-// (ver caja.service.ts::registrarIngresoManual) — cada uno pega contra su
-// propio endpoint de factura, pero todos terminan en el mismo modal de impresión.
+// (ver caja.service.ts::registrarIngresoManual); "taller" es la reserva de
+// Talleres (abono + saldo, ver talleres.service.ts::obtenerFactura) — cada
+// uno pega contra su propio endpoint de factura, pero todos terminan en el
+// mismo modal de impresión.
 type OrigenFactura =
   | { tipo: "orden"; id: string }
   | { tipo: "venta"; id: string }
   | { tipo: "venta_con_sentido"; id: string }
   | { tipo: "venta_caja"; id: string }
   | { tipo: "pedido"; id: string }
+  | { tipo: "taller"; id: string }
   // Factura del carrito de tienda vinculado a una parte (venta combinada
   // mesa + Con Sentido) — id acá es el parteId, no un ventaId, porque el
   // Cajero no tiene permiso para resolverlo por su cuenta (ver
@@ -58,7 +62,9 @@ export function BotonFactura({ origen, className, etiqueta = "Factura" }: BotonF
               ? await pedidosApi.obtenerFactura(origen.id)
               : origen.tipo === "parte_tienda"
                 ? await migaoApi.obtenerFacturaTiendaDeParte(origen.id)
-                : await conSentidoApi.obtenerFactura(origen.id);
+                : origen.tipo === "taller"
+                  ? await talleresApi.obtenerFactura(origen.id)
+                  : await conSentidoApi.obtenerFactura(origen.id);
       setRecibo(facturaAReciboProps(factura));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "No se pudo generar la factura");

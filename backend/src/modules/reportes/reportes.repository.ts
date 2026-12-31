@@ -388,7 +388,13 @@ export async function getIngresosSinDetalle(
 
   const result = await pool.query(
     `SELECT mc.id, mc.created_at, DATE_FORMAT(mc.created_at, '%Y-%m-%d') AS fecha,
-            mc.motivo, mc.monto, mc.metodo_pago, m.slug AS area
+            mc.motivo, mc.monto, mc.metodo_pago, m.slug AS area,
+            -- Para los ingresos de talleres (abono/saldo, ver
+            -- talleres.service.ts::crearReserva/cobrarSaldo) el frontend
+            -- arma el botón "Ver factura" con reserva_id = referencia_id
+            -- (talleres.repository.ts::getOrCrearFactura la genera recién
+            -- al pedirla, no hace falta JOIN contra facturas acá).
+            mc.referencia_entidad, mc.referencia_id
        FROM movimientos_caja mc
        LEFT JOIN modulos m ON m.id = mc.modulo_origen_id
       WHERE mc.tipo = 'ingreso'

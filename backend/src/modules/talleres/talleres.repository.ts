@@ -167,6 +167,29 @@ export async function bloquearReserva(
   return result.rowCount ? result.rows[0].estado : null;
 }
 
+/** Get-or-create idempotente de la factura de una reserva de taller — mismo
+ *  patrón que con_sentido.repository.ts::getOrCrearFactura / migao.repository.ts::
+ *  getOrCrearFactura, comparte la misma facturas_numero_seq (un solo número
+ *  de factura corriendo para todo el negocio). El índice único en
+ *  reserva_taller_id (ver 2026-12-31_factura_taller.sql) blinda contra doble
+ *  clic/pestañas simultáneas pidiendo la factura a la vez. */
+export async function getOrCrearFactura(
+  params: { reservaTallerId: string; subtotal: number; total: number },
+  executor: Executor = pool,
+) {
+  const insert = await executor.query(
+    `INSERT INTO facturas (reserva_taller_id, numero, tipo, subtotal, total)
+     VALUES ($1, 'F-' || lpad(nextval('facturas_numero_seq'), 6, '0'), 'factura', $2, $3)
+     ON CONFLICT (reserva_taller_id) WHERE reserva_taller_id IS NOT NULL DO NOTHING
+     RETURNING *`,
+    [params.reservaTallerId, params.subtotal, params.total],
+  );
+  if (insert.rowCount) return insert.rows[0];
+
+  const existente = await executor.query(`SELECT * FROM facturas WHERE reserva_taller_id = $1`, [params.reservaTallerId]);
+  return existente.rows[0];
+}
+
 export async function listParticipantes(reservaId: string): Promise<{ id: number; nombre: string }[]> {
   // id es BIGINT: con bigNumberStrings=true (ver pool.ts) el driver lo
   // devuelve como string pese al tipo declarado — se castea para que el

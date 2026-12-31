@@ -12,6 +12,7 @@ import {
   crearReservaController,
   eliminarParticipanteController,
   listarReservasController,
+  obtenerFacturaController,
   obtenerReservaController,
 } from "./talleres.controller";
 
@@ -74,4 +75,12 @@ talleresRouter.post(
   "/reservas/:id/consumo",
   requirePermission("talleres.reservas.usar_mesa"),
   asyncHandler(agregarConsumoController),
+);
+
+// Factura de la reserva (abono + saldo) — mismo permiso que ver el detalle,
+// es una lectura más, no una acción nueva.
+talleresRouter.get(
+  "/reservas/:id/factura",
+  requirePermission("talleres.reservas.ver"),
+  asyncHandler(obtenerFacturaController),
 );

@@ -15,13 +15,13 @@ type Seccion = "general" | "migao" | "consentido" | "insumos" | "talleres" | "pe
 
 const SECCIONES: { id: Seccion; label: string; icon: string }[] = [
   { id: "general", label: "Resumen General", icon: "📊" },
+  { id: "bolsillo", label: "Bolsillo", icon: "🟣" },
   { id: "reportes", label: "Reportes", icon: "🧾" },
   { id: "migao", label: "Migao (POS)", icon: "🍽️" },
   { id: "consentido", label: "Con Sentido", icon: "🎨" },
   { id: "insumos", label: "Insumos", icon: "📦" },
   { id: "talleres", label: "Talleres", icon: "🔧" },
   { id: "pedidos", label: "Pedidos", icon: "🚚" },
-  { id: "bolsillo", label: "Bolsillo", icon: "🟣" },
 ];
 
 export function DashboardPage() {

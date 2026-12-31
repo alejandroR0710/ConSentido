@@ -18,7 +18,36 @@ function fechaISO(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function TablaAgrupada({ filas }: { filas: { etiqueta: string; cantidad: number; total: number }[] }) {
+function StatCard({ titulo, valor, detalle }: { titulo: string; valor: string; detalle?: string }) {
+  return (
+    <div className="rounded-lg border border-brand-vanilla-dark p-4 dark:border-brand-green-700">
+      <div className="text-xs uppercase tracking-wide text-brand-ink/60 dark:text-brand-vanilla/60">{titulo}</div>
+      <div className="text-2xl font-bold text-brand-green-700 dark:text-brand-vanilla">{valor}</div>
+      {detalle && <div className="mt-1 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">{detalle}</div>}
+    </div>
+  );
+}
+
+// El total que se muestra al final de cada vista (detalle/categoría/
+// proveedor) es siempre el mismo total general del rango — ninguna de las
+// tres vistas filtra el conjunto, solo cambia cómo se organiza — pero se
+// repite al pie de cada una porque es justo ahí donde el usuario termina de
+// mirar la lista y quiere confirmar la suma sin volver a subir.
+function TotalAlPie({ total }: { total: number }) {
+  return (
+    <div className="flex justify-end rounded-b-lg border-x border-b border-brand-vanilla-dark bg-brand-green-50 px-3 py-2 text-sm font-semibold text-brand-ink dark:border-brand-green-700 dark:bg-brand-green-700/20 dark:text-brand-vanilla">
+      Total: {formatMoney(total)}
+    </div>
+  );
+}
+
+function TablaAgrupada({
+  filas,
+  total,
+}: {
+  filas: { etiqueta: string; cantidad: number; total: number }[];
+  total: number;
+}) {
   if (filas.length === 0) {
     return <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">Sin movimientos en este rango.</p>;
   }
@@ -44,11 +73,12 @@ function TablaAgrupada({ filas }: { filas: { etiqueta: string; cantidad: number;
           ))}
         </tbody>
       </table>
+      <TotalAlPie total={total} />
     </div>
   );
 }
 
-function ListaDetalle({ detalle }: { detalle: AnalyticsBolsillo["detalle"] }) {
+function ListaDetalle({ detalle, total }: { detalle: AnalyticsBolsillo["detalle"]; total: number }) {
   if (detalle.length === 0) {
     return <p className="text-sm text-brand-ink/60 dark:text-brand-vanilla/60">Sin movimientos en este rango.</p>;
   }
@@ -76,6 +106,7 @@ function ListaDetalle({ detalle }: { detalle: AnalyticsBolsillo["detalle"] }) {
           </li>
         ))}
       </ul>
+      <TotalAlPie total={total} />
     </div>
   );
 }
@@ -124,6 +155,14 @@ export function BolsilloAnalyticsSection() {
 
   useRegistrarRefresco(cargar);
 
+  // Mismos movimientos que datos.total, pero repartidos por método de pago —
+  // un movimiento de Bolsillo siempre queda guardado como efectivo o banco
+  // puro, nunca "mixto" (ver registrarBolsillo en caja.service.ts: un pago
+  // mixto se descompone en 1-2 filas puras antes de guardarse), así que esta
+  // suma por metodo_pago siempre cuadra exacto contra el total general.
+  const totalEfectivo = datos?.detalle.filter((b) => b.metodo_pago === "efectivo").reduce((acc, b) => acc + b.monto, 0) ?? 0;
+  const totalBanco = datos?.detalle.filter((b) => b.metodo_pago === "banco").reduce((acc, b) => acc + b.monto, 0) ?? 0;
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -164,16 +203,16 @@ export function BolsilloAnalyticsSection() {
         <p className="text-center text-brand-ink/60 dark:text-brand-vanilla/60">Cargando...</p>
       ) : (
         <>
-          <div className="rounded-lg border border-brand-vanilla-dark p-4 dark:border-brand-green-700">
-            <div className="text-xs uppercase tracking-wide text-brand-ink/60 dark:text-brand-vanilla/60">
-              Total del rango
-            </div>
-            <div className="text-2xl font-bold text-brand-green-700 dark:text-brand-vanilla">
-              {formatMoney(datos.total)}
-            </div>
-            <div className="mt-1 text-xs text-brand-ink/60 dark:text-brand-vanilla/60">
-              {datos.detalle.length} movimiento(s)
-            </div>
+          {/* Debajo del título: el totalizado de las fechas elegidas — suma
+              general de Bolsillo y su reparto en efectivo/banco. */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard
+              titulo="Total general"
+              valor={formatMoney(datos.total)}
+              detalle={`${datos.detalle.length} movimiento(s)`}
+            />
+            <StatCard titulo="Efectivo" valor={formatMoney(totalEfectivo)} />
+            <StatCard titulo="Banco" valor={formatMoney(totalBanco)} />
           </div>
 
           <div className="flex rounded-lg border border-brand-vanilla-dark p-1 dark:border-brand-green-700 w-fit">
@@ -192,9 +231,9 @@ export function BolsilloAnalyticsSection() {
             ))}
           </div>
 
-          {organizacion === "detalle" && <ListaDetalle detalle={datos.detalle} />}
-          {organizacion === "categoria" && <TablaAgrupada filas={datos.porCategoria} />}
-          {organizacion === "proveedor" && <TablaAgrupada filas={datos.porProveedor} />}
+          {organizacion === "detalle" && <ListaDetalle detalle={datos.detalle} total={datos.total} />}
+          {organizacion === "categoria" && <TablaAgrupada filas={datos.porCategoria} total={datos.total} />}
+          {organizacion === "proveedor" && <TablaAgrupada filas={datos.porProveedor} total={datos.total} />}
         </>
       )}
     </div>

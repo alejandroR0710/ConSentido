@@ -304,10 +304,17 @@ export function ReportesFinancierosPage() {
         <p className="text-center text-brand-ink/60 dark:text-brand-vanilla/60">Cargando...</p>
       ) : (
         <>
+          {/* El backend entrega `filas` en orden cronológico ascendente
+           *  (ver reportes.repository.ts::getVentasDetalle/getVentasMigaoDetalle,
+           *  ORDER BY created_at ASC) — acá se invierte para que lo más
+           *  reciente quede arriba, sin tener que hacer scroll más allá de
+           *  todo un mes para llegar a hoy. Solo afecta esta pantalla: la
+           *  pestaña "Ventas" del Dashboard reusa el mismo backend pero no
+           *  este componente. */}
           {datos.negocio === "con_sentido" ? (
-            <TablaConSentido filas={datos.data.filas} />
+            <TablaConSentido filas={[...datos.data.filas].reverse()} />
           ) : (
-            <TablaMigao filas={datos.data.filas} />
+            <TablaMigao filas={[...datos.data.filas].reverse()} />
           )}
           <TotalesFooter totales={datos.data.totales} />
         </>

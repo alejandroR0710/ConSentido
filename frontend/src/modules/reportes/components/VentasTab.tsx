@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../../../shared/api/client";
 import { formatMoney } from "../../../shared/format/money";
+import { BotonFactura } from "../../migao/components/BotonFactura";
 import { reportesApi, type VentasFila, type VentasReporte } from "../api";
 import { BotonExportarExcel } from "./BotonExportarExcel";
 import { resolverRangoSemana } from "../semana";
@@ -93,6 +94,13 @@ function FilaVentaRow({ fila }: { fila: VentasFila }) {
       </td>
       <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{formatMoney(fila.subtotal)}</td>
       <td className="whitespace-nowrap px-3 py-2">{etiquetaMetodoPago(fila.metodo_pago)}</td>
+      <td className="whitespace-nowrap px-3 py-2">
+        {fila.tipo === "detalle" ? (
+          <BotonFactura origen={{ tipo: "venta_con_sentido", id: fila.id }} etiqueta="Ver" />
+        ) : (
+          "—"
+        )}
+      </td>
     </tr>
   );
 }
@@ -114,12 +122,13 @@ function TablaFilas({ filas }: { filas: VentasFila[] }) {
             <th className="whitespace-nowrap px-3 py-2 text-right">Precio unitario</th>
             <th className="whitespace-nowrap px-3 py-2 text-right">Total</th>
             <th className="whitespace-nowrap px-3 py-2">Método de pago</th>
+            <th className="whitespace-nowrap px-3 py-2">Factura</th>
           </tr>
         </thead>
         <tbody>
           {filas.length === 0 ? (
             <tr>
-              <td colSpan={8} className="px-3 py-6 text-center text-brand-ink/60 dark:text-brand-vanilla/60">
+              <td colSpan={9} className="px-3 py-6 text-center text-brand-ink/60 dark:text-brand-vanilla/60">
                 No hay ventas en este rango con los filtros actuales.
               </td>
             </tr>

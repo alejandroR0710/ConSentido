@@ -4,6 +4,7 @@ import { ApiError } from "../../../shared/api/client";
 import { tieneAccesoTotal } from "../../../shared/auth/roles";
 import { useAuth } from "../../../shared/auth/useAuth";
 import { formatMoney } from "../../../shared/format/money";
+import { BotonFactura } from "../../migao/components/BotonFactura";
 import { periodoInicial, PeriodoSelector, type PeriodoValue } from "../../reportes/components/PeriodoSelector";
 import {
   reportesFinancierosApi,
@@ -83,12 +84,13 @@ function TablaConSentido({ filas }: { filas: VentasFila[] }) {
             <th className="whitespace-nowrap px-3 py-2 text-right">Cantidad</th>
             <th className="whitespace-nowrap px-3 py-2 text-right">Total</th>
             <th className="whitespace-nowrap px-3 py-2">Método de pago</th>
+            <th className="whitespace-nowrap px-3 py-2">Factura</th>
           </tr>
         </thead>
         <tbody>
           {filas.length === 0 ? (
             <tr>
-              <td colSpan={6} className="px-3 py-6 text-center text-brand-ink/60 dark:text-brand-vanilla/60">
+              <td colSpan={7} className="px-3 py-6 text-center text-brand-ink/60 dark:text-brand-vanilla/60">
                 No hay ventas en este rango con los filtros actuales.
               </td>
             </tr>
@@ -101,6 +103,13 @@ function TablaConSentido({ filas }: { filas: VentasFila[] }) {
                 <td className="whitespace-nowrap px-3 py-2 text-right">{f.cantidad ?? "—"}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{formatMoney(f.subtotal)}</td>
                 <td className="whitespace-nowrap px-3 py-2">{etiquetaMetodoPago(f.metodo_pago)}</td>
+                <td className="whitespace-nowrap px-3 py-2">
+                  {f.tipo === "detalle" ? (
+                    <BotonFactura origen={{ tipo: "venta_con_sentido", id: f.id }} etiqueta="Ver" />
+                  ) : (
+                    "—"
+                  )}
+                </td>
               </tr>
             ))
           )}
@@ -123,12 +132,13 @@ function TablaMigao({ filas }: { filas: VentasMigaoFila[] }) {
             <th className="px-3 py-2">Mesero</th>
             <th className="whitespace-nowrap px-3 py-2 text-right">Total</th>
             <th className="whitespace-nowrap px-3 py-2">Método de pago</th>
+            <th className="whitespace-nowrap px-3 py-2">Factura</th>
           </tr>
         </thead>
         <tbody>
           {filas.length === 0 ? (
             <tr>
-              <td colSpan={7} className="px-3 py-6 text-center text-brand-ink/60 dark:text-brand-vanilla/60">
+              <td colSpan={8} className="px-3 py-6 text-center text-brand-ink/60 dark:text-brand-vanilla/60">
                 No hay ventas en este rango con los filtros actuales.
               </td>
             </tr>
@@ -142,6 +152,9 @@ function TablaMigao({ filas }: { filas: VentasMigaoFila[] }) {
                 <td className="px-3 py-2">{f.mesero_nombre ?? "—"}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{formatMoney(f.total)}</td>
                 <td className="whitespace-nowrap px-3 py-2">{etiquetaMetodoPago(f.metodo_pago)}</td>
+                <td className="whitespace-nowrap px-3 py-2">
+                  <BotonFactura origen={{ tipo: "venta", id: f.id }} etiqueta="Ver" />
+                </td>
               </tr>
             ))
           )}

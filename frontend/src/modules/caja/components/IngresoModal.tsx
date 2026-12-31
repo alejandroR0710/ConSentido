@@ -879,7 +879,12 @@ export function IngresoModal({
       {!embebido && (
         <>
           <label className="mb-2 block text-xs font-medium">Monto</label>
-          <div className="mb-3 flex rounded-lg border border-brand-vanilla-dark p-1 dark:border-brand-green-700">
+          {/* En mobile, 2 columnas en vez de 3 botones iguales apretados en
+              una sola fila (el texto de "Registrar taller o experiencia"
+              quedaba partido en varias líneas y era difícil de tocar bien) —
+              ese botón, más largo, ocupa la fila completa aparte. Desde
+              `sm:` vuelve a una sola fila como antes. */}
+          <div className="mb-3 grid grid-cols-2 gap-1 rounded-lg border border-brand-vanilla-dark p-1 dark:border-brand-green-700 sm:flex">
             {(
               [
                 { valor: "productos" as const, etiqueta: "Agregar productos" },
@@ -890,7 +895,7 @@ export function IngresoModal({
                 key={op.valor}
                 type="button"
                 onClick={() => setModoMonto(op.valor)}
-                className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors sm:flex-1 ${
                   modoMonto === op.valor
                     ? "bg-brand-green-600 text-white"
                     : "text-brand-ink/70 hover:bg-brand-green-50 dark:text-brand-vanilla/70 dark:hover:bg-brand-green-700/40"
@@ -909,7 +914,7 @@ export function IngresoModal({
                   onCerrar();
                   onAbrirReservaTaller(id);
                 }}
-                className="flex-1 rounded-md px-3 py-1.5 text-sm font-medium text-brand-ink/70 transition-colors hover:bg-brand-green-50 dark:text-brand-vanilla/70 dark:hover:bg-brand-green-700/40"
+                className="col-span-2 rounded-md px-3 py-1.5 text-sm font-medium text-brand-ink/70 transition-colors hover:bg-brand-green-50 dark:text-brand-vanilla/70 dark:hover:bg-brand-green-700/40 sm:flex-1"
               >
                 Registrar taller o experiencia
               </button>
@@ -922,8 +927,18 @@ export function IngresoModal({
         <div className="mb-3">
           <div className="mb-2 flex flex-col gap-2">
             {lineas.map((linea) => (
-              <div key={linea.key} className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-0 flex-1">
+              // En mobile cada campo ocupa su propia fila en una grilla de 2
+              // columnas, con etiqueta chica arriba (sin eso, un número suelto
+              // en la fila no dice si es cantidad o precio); el borde separa
+              // visualmente una línea de la siguiente. Desde `sm:` vuelve al
+              // layout horizontal de siempre (la grilla no estorba: a partir
+              // de ahí el contenedor pasa a `flex`, donde grid-cols/col-span
+              // no tienen efecto).
+              <div
+                key={linea.key}
+                className="grid grid-cols-2 gap-2 rounded-lg border border-brand-vanilla-dark p-2 dark:border-brand-green-700 sm:flex sm:flex-wrap sm:items-center sm:border-0 sm:p-0"
+              >
+                <div className="relative col-span-2 min-w-0 sm:flex-1">
                   <input
                     value={linea.nombre}
                     onChange={(e) => actualizarLinea(linea.key, { nombre: e.target.value, productoId: undefined })}
@@ -950,19 +965,29 @@ export function IngresoModal({
                     />
                   )}
                 </div>
-                <input
-                  type="number"
-                  min={1}
-                  value={linea.cantidad}
-                  onChange={(e) => actualizarLinea(linea.key, { cantidad: Math.max(1, Number(e.target.value)) })}
-                  className="w-16 rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
-                />
-                <MoneyInput
-                  value={precioDe(linea)}
-                  onChange={(v) => actualizarLinea(linea.key, { precioUnitario: v, precioManual: true })}
-                  placeholder="Precio"
-                  className="w-28 rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
-                />
+                <div className="sm:w-16">
+                  <label className="mb-1 block text-[11px] font-medium text-brand-ink/60 dark:text-brand-vanilla/60 sm:hidden">
+                    Cantidad
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={linea.cantidad}
+                    onChange={(e) => actualizarLinea(linea.key, { cantidad: Math.max(1, Number(e.target.value)) })}
+                    className="w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
+                  />
+                </div>
+                <div className="sm:w-28">
+                  <label className="mb-1 block text-[11px] font-medium text-brand-ink/60 dark:text-brand-vanilla/60 sm:hidden">
+                    Precio
+                  </label>
+                  <MoneyInput
+                    value={precioDe(linea)}
+                    onChange={(v) => actualizarLinea(linea.key, { precioUnitario: v, precioManual: true })}
+                    placeholder="Precio"
+                    className="w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
+                  />
+                </div>
                 {/* Cada línea reparte su pago a SU área (ver
                     caja.service.ts::registrarIngresoManual) — se prellena sola
                     al elegir un producto del catálogo (producto.areaDefecto)
@@ -973,47 +998,58 @@ export function IngresoModal({
                     no reparten por área (fuera de alcance, decisión 8 del
                     diseño — siempre Con Sentido ahí). */}
                 {!vincularAMesa && (
-                  <select
-                    value={linea.moduloOrigenSlug ?? ""}
-                    onChange={(e) =>
-                      actualizarLinea(linea.key, {
-                        moduloOrigenSlug: e.target.value
-                          ? (e.target.value as "insumos" | "talleres" | "con_sentido")
-                          : undefined,
-                      })
-                    }
-                    className={`w-32 rounded-md border bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:bg-brand-green-900 dark:text-brand-vanilla ${
-                      linea.moduloOrigenSlug || !lineasValidas.includes(linea)
-                        ? "border-brand-vanilla-dark dark:border-brand-green-700"
-                        : "border-red-400 dark:border-red-500"
-                    }`}
-                  >
-                    <option value="" disabled>
-                      Elegir área...
-                    </option>
-                    <option value="insumos">📦 Insumos</option>
-                    <option value="talleres">🔧 Talleres</option>
-                    <option value="con_sentido">🎨 Con Sentido</option>
-                  </select>
+                  <div className="col-span-2 sm:col-span-1 sm:w-32">
+                    <label className="mb-1 block text-[11px] font-medium text-brand-ink/60 dark:text-brand-vanilla/60 sm:hidden">
+                      Área
+                    </label>
+                    <select
+                      value={linea.moduloOrigenSlug ?? ""}
+                      onChange={(e) =>
+                        actualizarLinea(linea.key, {
+                          moduloOrigenSlug: e.target.value
+                            ? (e.target.value as "insumos" | "talleres" | "con_sentido")
+                            : undefined,
+                        })
+                      }
+                      className={`w-full rounded-md border bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:bg-brand-green-900 dark:text-brand-vanilla ${
+                        linea.moduloOrigenSlug || !lineasValidas.includes(linea)
+                          ? "border-brand-vanilla-dark dark:border-brand-green-700"
+                          : "border-red-400 dark:border-red-500"
+                      }`}
+                    >
+                      <option value="" disabled>
+                        Elegir área...
+                      </option>
+                      <option value="insumos">📦 Insumos</option>
+                      <option value="talleres">🔧 Talleres</option>
+                      <option value="con_sentido">🎨 Con Sentido</option>
+                    </select>
+                  </div>
                 )}
-                <span className="w-24 text-right text-sm text-brand-ink/70 dark:text-brand-vanilla/70">
-                  {esMayorista(linea) && (
-                    <span className="block text-[10px] font-semibold text-brand-green-700 dark:text-brand-vanilla">
-                      Mayorista
-                    </span>
-                  )}
-                  {formatMoney(linea.cantidad * precioDe(linea))}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => quitarLinea(linea.key)}
-                  className="rounded-md px-2 py-1 text-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-                  aria-label={lineas.length === 1 ? "Vaciar línea" : "Quitar línea"}
-                >
-                  ✕
-                </button>
+                {/* `sm:contents` deshace esta fila en desktop: total y botón
+                    vuelven a ser dos hijos sueltos del `flex` de arriba, como
+                    antes — acá abajo son una sola fila para que en mobile
+                    queden uno junto al otro en vez de apilados. */}
+                <div className="col-span-2 flex items-center justify-between sm:contents">
+                  <span className="text-right text-sm text-brand-ink/70 dark:text-brand-vanilla/70 sm:w-24">
+                    {esMayorista(linea) && (
+                      <span className="block text-[10px] font-semibold text-brand-green-700 dark:text-brand-vanilla">
+                        Mayorista
+                      </span>
+                    )}
+                    {formatMoney(linea.cantidad * precioDe(linea))}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => quitarLinea(linea.key)}
+                    className="rounded-md px-2 py-1 text-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                    aria-label={lineas.length === 1 ? "Vaciar línea" : "Quitar línea"}
+                  >
+                    ✕
+                  </button>
+                </div>
                 {faltaStock(linea) && (
-                  <div className="w-full">
+                  <div className="col-span-2 w-full">
                     <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
                       ⚠️ En inventario hay {Number(productos.find((p) => p.id === linea.productoId)?.stock)}: quedará en{" "}
                       {stockResultante(linea)}. Explica por qué no cuadra el inventario:
@@ -1163,18 +1199,18 @@ export function IngresoModal({
           )}
         </div>
       ) : (
-        <div className="mb-3 flex gap-2">
+        <div className="mb-3 flex flex-col gap-2 sm:flex-row">
           <MoneyInput
             value={monto}
             onChange={setMonto}
-            className="flex-1 rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-2 text-sm text-brand-ink dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla"
+            className="w-full rounded-md border border-brand-vanilla-dark bg-brand-vanilla px-2 py-2 text-sm text-brand-ink dark:border-brand-green-700 dark:bg-brand-green-900 dark:text-brand-vanilla sm:flex-1"
           />
           {/* Mismo criterio que el área por línea del modo "productos": el
               cajero siempre elige, nunca hay default (ver LineaIngreso.moduloOrigenSlug). */}
           <select
             value={areaMontoUnico}
             onChange={(e) => setAreaMontoUnico(e.target.value as "insumos" | "talleres" | "con_sentido" | "")}
-            className={`w-36 rounded-md border bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:bg-brand-green-900 dark:text-brand-vanilla ${
+            className={`w-full rounded-md border bg-brand-vanilla px-2 py-2 text-sm text-brand-ink outline-none focus:border-brand-green-600 dark:bg-brand-green-900 dark:text-brand-vanilla sm:w-36 ${
               areaMontoUnico ? "border-brand-vanilla-dark dark:border-brand-green-700" : "border-red-400 dark:border-red-500"
             }`}
           >
